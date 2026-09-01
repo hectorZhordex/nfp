@@ -1661,6 +1661,11 @@ tr:hover td{background:rgba(99,102,241,.04)}
   </div>
   <div class="flex flex-wrap items-center gap-2">
     <select x-model="debtRouteFilter" class="fi" style="max-width:160px"><option value="">All Routes</option><option value="A">Route A</option><option value="B">Route B</option><option value="C">Route C</option></select>
+    <div class="flex-1 relative" style="min-width:180px">
+      <span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" style="font-size:14px">🔍</span>
+      <input x-model="debtSearch" type="text" class="fi" style="padding-left:34px" placeholder="Search by customer or phone..."/>
+      <button x-show="debtSearch" @click="debtSearch=''" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:#64748b;font-size:14px">✕</button>
+    </div>
   </div>
   <div class="flex flex-wrap items-center gap-2 p-3 rounded-xl" style="background:#080e1a;border:1px solid #1e293b">
     <span class="text-xs font-semibold text-slate-500 mr-1">Export &amp; Print:</span>
@@ -3298,7 +3303,7 @@ function app(){
     catColorPalette:['#6366f1','#10b981','#f59e0b','#ef4444','#14b8a6','#f43f5e','#8b5cf6','#3b82f6','#ec4899','#84cc16','#f97316','#06b6d4'],
     customerSearch:'', customerRouteFilter:'',
     invoiceSearch:'', invoiceRouteFilter:'', invoicePayFilter:'', // v16: payment method filter
-    debtRouteFilter:'', chequeStatusFilter:'',
+    debtRouteFilter:'', debtSearch:'', chequeStatusFilter:'',
     reportRange:'today', reportRouteFilter:'',
 
     // ── DATE / SETTINGS ──
@@ -3787,8 +3792,10 @@ function app(){
     },
     // v16: debtorList now shows ALL customers (debts + credits + settled)
     get debtorList(){
+      const q=(this.debtSearch||'').trim().toLowerCase();
       return this.customers
-        .filter(c=>!this.debtRouteFilter||c.routeId===this.debtRouteFilter)
+        .filter(c=>(!this.debtRouteFilter||c.routeId===this.debtRouteFilter)
+          &&(!q||(c.shopName||'').toLowerCase().includes(q)||(c.ownerName||'').toLowerCase().includes(q)||(c.phone||'').toLowerCase().includes(q)))
         .map(c=>{
           const lp=this.payments.filter(p=>p.customerId===c.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
           const bal=c.outstanding||0;
@@ -5359,12 +5366,34 @@ function app(){
       const pay={id:this.gid(),...this.payF,amount};
       this.payments.push(pay); await this.sbUpsert('payments',pay);
       if(!isStaff){
-        // Customer payment: update invoice balance + customer outstanding
+        const c=this.customers.find(x=>x.id===this.payF.customerId);
+        // ── Debt-aware payment handling ──────────────────────────────────
+        // 1) The collected amount is first used to pay down the customer's
+        //    existing debts (outstanding invoices, oldest first).
+        // 2) Each invoice that is fully covered gets marked as paid.
+        // 3) Any surplus beyond the debt becomes the customer's remaining
+        //    credit balance (negative outstanding).
+        const oldDebt=Math.max(0,(c?c.outstanding:0)||0);
+        let allocBudget=Math.min(amount,oldDebt);
         if(this.payF.invoiceId){
           const inv=this.invoices.find(i=>i.id===this.payF.invoiceId);
-          if(inv){inv.paid=(inv.paid||0)+amount;inv.balance=Math.max(0,inv.total-inv.paid);inv.status=inv.balance<=0?'paid':'partial'; await this.sbUpsert('invoices',inv);}
+          if(inv&&allocBudget>0){
+            const apply=Math.min(allocBudget,inv.balance||0);
+            if(apply>0){inv.paid=(inv.paid||0)+apply;inv.balance=Math.max(0,(inv.total||0)-inv.paid);inv.status=inv.balance<=0?'paid':'partial';await this.sbUpsert('invoices',inv);allocBudget-=apply;}
+          }
         }
-        const c=this.customers.find(x=>x.id===this.payF.customerId);
+        if(allocBudget>0){
+          const unpaid=this.invoices
+            .filter(i=>i.customerId===this.payF.customerId&&(i.balance||0)>0&&i.status!=='voided'&&i.id!==this.payF.invoiceId)
+            .sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+          for(const inv of unpaid){
+            if(allocBudget<=0)break;
+            const apply=Math.min(allocBudget,inv.balance||0);
+            if(apply>0){inv.paid=(inv.paid||0)+apply;inv.balance=Math.max(0,(inv.total||0)-inv.paid);inv.status=inv.balance<=0?'paid':'partial';await this.sbUpsert('invoices',inv);allocBudget-=apply;}
+          }
+        }
+        // Reduce the customer's debt by the full amount collected; any
+        // surplus above the debt stays as a credit balance (negative).
         if(c){
           c.outstanding=(c.outstanding||0)-amount;
           await this.sbUpsert('customers',c);
