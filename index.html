@@ -3476,8 +3476,8 @@ function app(){
       // Safety cleanup - if realtime never fires (e.g. table not replicated), remove the key after 8s
       setTimeout(()=>{ delete this._pendingLocalIds[dedupKey]; },8000);
       const {error}=await sb.from(table).upsert({id:item.id,data:item},{onConflict:'id'});
-      if(error){console.error('Upsert error',table,error);delete this._pendingLocalIds[dedupKey];}
-      else { console.log('[UniPOS DB] ✅ Upsert OK:',table,item.id); }
+      if(error){console.error('Upsert error',table,error);delete this._pendingLocalIds[dedupKey]; return false;}
+      else { console.log('[UniPOS DB] ✅ Upsert OK:',table,item.id); return true; }
     },
     async sbDelete(table,id){
       // Mark delete as locally-initiated to avoid duplicate processing
@@ -3485,8 +3485,8 @@ function app(){
       this._pendingLocalIds[dedupKey]=Date.now();
       setTimeout(()=>{ delete this._pendingLocalIds[dedupKey]; },8000);
       const {error}=await sb.from(table).delete().eq('id',id);
-      if(error){console.error('Delete error',table,id,error);delete this._pendingLocalIds[dedupKey];}
-      else { console.log('[UniPOS DB] ✅ Delete OK:',table,id); }
+      if(error){console.error('Delete error',table,id,error);delete this._pendingLocalIds[dedupKey]; return false;}
+      else { console.log('[UniPOS DB] ✅ Delete OK:',table,id); return true; }
     },
 
     // ══════════════════════════════════════════════════════════════
@@ -3529,6 +3529,9 @@ function app(){
       this.loggedIn=false;
       this.currentUser=null;
       this.loginPassword='';
+      // Pull the latest user profiles from Supabase so the login page
+      // always reflects freshly added / renamed / edited users.
+      this._reloadUsersFromDb();
     },
 
     // ══════════════════════════════════════════════════════════════
@@ -5405,6 +5408,14 @@ function app(){
       }
     },
 
+    // Pull the authoritative user profiles back from Supabase and re-sync
+    // the login page so it always shows the actual saved data.
+    async _reloadUsersFromDb(){
+      try{ this.users=await this.sbLoad('app_users'); }
+      catch(e){ console.error('reload users error:',e); }
+      this.syncLoginRoles();
+    },
+
     openUserModal(u=null){
       this.editId=u?u.id:null;
       this.uf=u?{...u}:{name:'',email:'',role:'Salesman',phone:'',isActive:true};
@@ -5420,7 +5431,8 @@ function app(){
           if(i>=0){
             const updated={...this.users[i],...this.uf};
             this.users.splice(i,1,updated);
-            await this.sbUpsert('app_users',updated);
+            const ok=await this.sbUpsert('app_users',updated);
+            if(!ok){ await this._reloadUsersFromDb(); throw new Error('Database did not save the user change'); }
             // FIX: if editing the currently logged-in user, update their display name/role
             if(this.currentUser&&this.currentUser.email===updated.email){
               this.currentUser.name=updated.name;
@@ -5428,13 +5440,14 @@ function app(){
               this.currentUser.initials=updated.name.split(' ').map(n=>n[0]).join('').substring(0,2).toUpperCase();
               sessionStorage.setItem('mp_sess',JSON.stringify(this.currentUser));
             }
-            // Sync all login page buttons/emails from updated users array
+            // Sync all login page buttons/emails from the CONFIRMED users array
             this.syncLoginRoles();
           }
         } else {
           const nu={id:this.gid(),...this.uf};
           this.users.push(nu);
-          await this.sbUpsert('app_users',nu);
+          const ok=await this.sbUpsert('app_users',nu);
+          if(!ok){ await this._reloadUsersFromDb(); throw Error('Database did not save the new user'); }
           // Add default password for new user
           await sb.from('app_passwords').upsert({email:nu.email,password:'1234'},{onConflict:'email'});
           this.syncLoginRoles(); // new user may map to a login role
@@ -5449,8 +5462,9 @@ function app(){
       const u=this.users.find(x=>x.id===id);
       if(u){
         u.isActive=!u.isActive;
-        await this.sbUpsert('app_users',u);
-        this.syncLoginRoles(); // update login page if a user's active state changed
+        const ok=await this.sbUpsert('app_users',u);
+        if(ok){ this.syncLoginRoles(); } // update login page if a user's active state changed
+        else { await this._reloadUsersFromDb(); alert('⚠️ Could not update active state - not saved'); }
       }
     },
     async deleteUser(id){
@@ -5459,7 +5473,8 @@ function app(){
       if(!confirm(`Delete "${u.name}"? This cannot be undone.`)) return;
       this.users=this.users.filter(x=>x.id!==id);
       try{
-        await this.sbDelete('app_users',id);
+        const ok=await this.sbDelete('app_users',id);
+        if(!ok){ await this._reloadUsersFromDb(); throw Error('Database did not delete the user'); }
         if(u.email) await sb.from('app_passwords').delete().eq('email',u.email);
         this.syncLoginRoles(); // update login page after delete
         this.showToast('🗑️ User "'+u.name+'" deleted','red');
