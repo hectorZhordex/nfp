@@ -619,7 +619,11 @@ tr:hover td{background:rgba(99,102,241,.04)}
               <template x-for="ch in cheques.filter(c=>c.status==='bounced').slice(0,2)" :key="ch.id">
                 <div class="flex gap-2 p-2 rounded-lg text-xs" style="background:#1e293b"><span>🏦</span><div><div class="font-medium text-red-400" x-text="'Bounced: '+ch.number"></div><div class="text-slate-500" x-text="fmt(ch.amount)"></div></div></div>
               </template>
-              <div x-show="!lowStockItems.length&&!cheques.filter(c=>c.status==='bounced').length&&!pendingDispatchRequestsCount&&!myTodayRequests.length" class="text-xs text-slate-600 text-center py-2">All clear ✓</div>
+              <!-- v30: cheques waiting to be deposited -->
+              <template x-for="ch in chequesDueForDeposit.slice(0,2)" :key="'due-'+ch.id">
+                <div @click="goto('cheques');showNotifs=false" class="flex gap-2 p-2 rounded-lg text-xs cursor-pointer" style="background:#1e293b"><span>🏦</span><div><div class="font-medium text-amber-300" x-text="'Deposit: '+ch.number"></div><div class="text-slate-500" x-text="fmt(ch.amount)+' · waiting '+ch.daysWaiting+'d'"></div></div></div>
+              </template>
+              <div x-show="!lowStockItems.length&&!cheques.filter(c=>c.status==='bounced').length&&!chequesDueCount&&!pendingDispatchRequestsCount&&!myTodayRequests.length" class="text-xs text-slate-600 text-center py-2">All clear ✓</div>
             </div>
           </div>
         </div>
@@ -635,6 +639,12 @@ tr:hover td{background:rgba(99,102,241,.04)}
   <div x-show="lowStockItems.length>0" class="rounded-xl p-3 flex items-center gap-3" style="background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.2)">
     <span class="text-red-400">⚠️</span>
     <span class="text-xs text-slate-400"><span class="font-semibold text-red-400" x-text="lowStockItems.length+' low stock'"></span> · <span x-text="cheques.filter(c=>c.status==='bounced').length+' bounced cheques'"></span></span>
+  </div>
+  <!-- v30: deposit reminder + old bill debt reminder -->
+  <div x-show="chequesDueCount>0||oldBillsTotal>0" class="rounded-xl p-3 flex flex-wrap items-center gap-x-4 gap-y-1" style="background:rgba(251,191,36,.07);border:1px solid rgba(251,191,36,.25)">
+    <span class="text-amber-300">🏦</span>
+    <span x-show="chequesDueCount>0" class="text-xs text-slate-400"><span class="font-semibold text-amber-300" x-text="chequesDueCount+' cheque(s) to deposit'"></span> · <span x-text="fmt(chequesDueTotal)"></span></span>
+    <span x-show="oldBillsTotal>0" class="text-xs text-slate-400"><span class="font-semibold text-red-400" x-text="fmt(oldBillsTotal)+' in 30+ day old bills'"></span></span>
   </div>
   <!-- v28: Dashboard Route Filter Bar -->
   <div class="flex items-center gap-2 flex-wrap">
@@ -654,7 +664,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
     </div>
     <div class="kpi kpi-green"><div class="text-xs opacity-75 mb-1">Cash In</div><div class="text-xl font-bold" x-text="fmt(dashCashIn)"></div><div class="text-xs opacity-60 mt-0.5" x-text="dashInvoices.filter(i=>i.payType==='cash'||i.payBreakdown?.cash>0).length+' tx'"></div></div>
     <div class="kpi kpi-amber"><div class="text-xs opacity-75 mb-1">Outstanding</div><div class="text-xl font-bold" x-text="fmt(dashOutstanding)"></div><div class="text-xs opacity-60 mt-0.5" x-text="customers.filter(c=>c.outstanding>0).length+' debtors'"></div></div>
-    <div class="kpi kpi-red"><div class="text-xs opacity-75 mb-1">Cheques</div><div class="text-xl font-bold" x-text="fmt(pendingChequesTotal)"></div><div class="text-xs opacity-60 mt-0.5" x-text="pendingChequesCount+' pending'"></div></div>
+    <div class="kpi kpi-red"><div class="text-xs opacity-75 mb-1">Cheques</div><div class="text-xl font-bold" x-text="fmt(pendingChequesTotal)"></div><div class="text-xs opacity-60 mt-0.5" x-text="pendingChequesCount+' pending'+(chequesDueCount?' · '+chequesDueCount+' to deposit':'')"></div></div>
   </div>
   <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
     <template x-if="!dashRouteFilter||dashRouteFilter==='A'">
@@ -1476,7 +1486,10 @@ tr:hover td{background:rgba(99,102,241,.04)}
                 <!-- v26: Gross / Discount / Total columns -->
                 <td class="text-right text-slate-500 text-xs col-sm-hide" x-text="fmt(inv.subtotal||inv.total)"></td>
                 <td class="text-right text-xs col-xs-hide" style="color:#34d399" x-text="(inv.discount||0)>0?'- '+fmt(inv.discount):'-'"></td>
-                <td class="text-right font-semibold text-white text-xs" x-text="fmt(inv.total)"></td>
+                <td class="text-right font-semibold text-white text-xs">
+                  <span x-text="fmt(inv.total)"></span>
+                  <div x-show="(inv.returnTotal||0)>0" class="text-xs font-semibold" style="color:#fbbf24" x-text="'↩ -'+fmt(inv.returnTotal)"></div>
+                </td>
                 <td class="text-right text-xs font-semibold col-xs-hide" :class="inv.balance>0?'text-red-400':'text-emerald-400'" x-text="fmt(inv.balance)"></td>
                 <!-- v16: show full breakdown for mixed, single badge for others -->
                 <td>
@@ -1498,6 +1511,10 @@ tr:hover td{background:rgba(99,102,241,.04)}
                   <div class="flex gap-1">
                     <button x-show="inv.balance>0&&inv.status!=='voided'" @click="openPaymentModal(inv)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(5,150,105,.15);color:#34d399;border:none;cursor:pointer">Pay</button>
                     <button x-show="inv.status!=='voided'" @click="voidInvoice(inv.id)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(239,68,68,.1);color:#f87171;border:none;cursor:pointer">Void</button>
+                    <!-- v30: record a return against this bill -->
+                    <button x-show="inv.status!=='voided'" @click="openReturnModal(inv)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(251,191,36,.12);color:#fbbf24;border:none;cursor:pointer">↩ Return</button>
+                    <!-- v30: permanent delete -->
+                    <button @click="deleteInvoice(inv.id)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(239,68,68,.18);color:#fca5a5;border:1px solid rgba(239,68,68,.35);cursor:pointer">🗑 Del</button>
                   </div>
                 </td>
               </tr>
@@ -1653,11 +1670,13 @@ tr:hover td{background:rgba(99,102,241,.04)}
 <!-- ╔══ DEBTS ══╗ -->
 <div x-show="page==='debts'" class="space-y-4 fu">
   <!-- v20 Debt KPIs -->
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
     <div class="card" style="border-color:rgba(239,68,68,.2)"><div class="text-xs text-slate-500 mb-1">🔴 Total Debt</div><div class="text-xl font-bold text-red-400" x-text="fmt(totalOutstanding)"></div><div class="text-xs text-slate-600 mt-0.5" x-text="customers.filter(c=>(c.outstanding||0)>0).length+' customers'"></div></div>
     <div class="card" style="border-color:rgba(16,185,129,.2)"><div class="text-xs text-slate-500 mb-1">🟢 Credit Balances</div><div class="text-xl font-bold text-emerald-400" x-text="fmt(totalCustomerCredits)"></div><div class="text-xs text-slate-600 mt-0.5" x-text="customers.filter(c=>(c.outstanding||0)<0).length+' customers'"></div></div>
     <div class="card" style="border-color:rgba(99,102,241,.2)"><div class="text-xs text-slate-500 mb-1">📊 Net Receivable</div><div class="text-xl font-bold" :class="netReceivable>0?'text-amber-400':netReceivable<0?'text-emerald-400':'text-white'" x-text="fmt(netReceivable)"></div></div>
     <div class="card"><div class="text-xs text-slate-500 mb-1">💳 Collected Today</div><div class="text-xl font-bold text-emerald-400" x-text="fmt(payments.filter(p=>p.date===todayISO&&p.payType!=='credit_balance').reduce((s,p)=>s+(p.amount||0),0))"></div></div>
+    <!-- v30: total debt sitting in OLD bills (30+ days) -->
+    <div class="card" style="border-color:rgba(251,191,36,.25)"><div class="text-xs text-slate-500 mb-1">📅 Old Bills (30+ days)</div><div class="text-xl font-bold text-amber-400" x-text="fmt(oldBillsTotal)"></div><div class="text-xs text-slate-600 mt-0.5" x-text="outstandingBills.filter(i=>i.days>30).length+' bills · '+outstandingBills.length+' unpaid total'"></div></div>
   </div>
   <div class="flex flex-wrap items-center gap-2">
     <select x-model="debtRouteFilter" class="fi" style="max-width:160px"><option value="">All Routes</option><option value="A">Route A</option><option value="B">Route B</option><option value="C">Route C</option></select>
@@ -1721,19 +1740,96 @@ tr:hover td{background:rgba(99,102,241,.04)}
       </table>
     </div>
   </div>
+
+  <!-- ══ v30: OLD / UNPAID BILLS BREAKDOWN ══ -->
+  <div class="flex flex-wrap items-center gap-2 justify-between pt-2">
+    <div>
+      <h3 class="text-sm font-semibold text-white">📄 Outstanding Bills <span class="text-xs font-normal text-slate-500">(old bill debt)</span></h3>
+      <p class="text-xs text-slate-500 mt-0.5">Every bill with a remaining balance, oldest first.</p>
+    </div>
+    <button @click="printOutstandingBills()" class="btn btn-ghost btn-sm">🖨️ Print Bill Debt</button>
+  </div>
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+    <div class="card text-center"><div class="text-xs text-slate-500 mb-1">0–30 days</div><div class="text-lg font-bold text-emerald-400" x-text="fmt(agingBuckets['0-30'].total)"></div><div class="text-xs text-slate-600" x-text="agingBuckets['0-30'].count+' bills'"></div></div>
+    <div class="card text-center"><div class="text-xs text-slate-500 mb-1">31–60 days</div><div class="text-lg font-bold text-amber-400" x-text="fmt(agingBuckets['31-60'].total)"></div><div class="text-xs text-slate-600" x-text="agingBuckets['31-60'].count+' bills'"></div></div>
+    <div class="card text-center"><div class="text-xs text-slate-500 mb-1">61–90 days</div><div class="text-lg font-bold text-orange-400" x-text="fmt(agingBuckets['61-90'].total)"></div><div class="text-xs text-slate-600" x-text="agingBuckets['61-90'].count+' bills'"></div></div>
+    <div class="card text-center" style="border-color:rgba(239,68,68,.25)"><div class="text-xs text-slate-500 mb-1">90+ days</div><div class="text-lg font-bold text-red-400" x-text="fmt(agingBuckets['90+'].total)"></div><div class="text-xs text-slate-600" x-text="agingBuckets['90+'].count+' bills'"></div></div>
+  </div>
+  <div class="card p-0 overflow-hidden">
+    <div class="tw">
+      <table>
+        <thead><tr><th>Bill #</th><th class="col-xs-hide">Date</th><th>Age</th><th>Customer</th><th class="text-right col-sm-hide">Bill Total</th><th class="text-right col-xs-hide">Paid</th><th class="text-right">Balance</th><th>Actions</th></tr></thead>
+        <tbody>
+          <template x-for="b in outstandingBills" :key="b.id">
+            <tr>
+              <td class="font-mono text-xs font-bold" style="color:#818cf8" x-text="b.number"></td>
+              <td class="text-slate-400 text-xs col-xs-hide" x-text="b.date"></td>
+              <td><span class="badge text-xs" :class="b.days>90?'bg-red':b.days>30?'bg-amber':'bg-green'" x-text="b.days+'d'"></span></td>
+              <td class="text-slate-300 text-xs" x-text="b.customerName"></td>
+              <td class="text-right text-slate-400 text-xs col-sm-hide">
+                <span x-text="fmt(b.total)"></span>
+                <div x-show="(b.returnTotal||0)>0" class="text-xs" style="color:#fbbf24" x-text="'↩ -'+fmt(b.returnTotal)"></div>
+              </td>
+              <td class="text-right text-emerald-400 text-xs col-xs-hide" x-text="fmt(b.paid)"></td>
+              <td class="text-right font-bold text-red-400" x-text="fmt(b.balance)"></td>
+              <td>
+                <div class="flex gap-1 flex-wrap">
+                  <button @click="openPaymentModal(b)" class="btn btn-success btn-sm" style="font-size:11px">Collect</button>
+                  <button @click="openReturnModal(b)" class="btn btn-ghost btn-sm" style="font-size:11px">↩ Return</button>
+                </div>
+              </td>
+            </tr>
+          </template>
+          <tr x-show="!outstandingBills.length"><td colspan="8" class="text-center text-slate-600 py-8">No unpaid bills ✓</td></tr>
+        </tbody>
+        <tfoot x-show="outstandingBills.length">
+          <tr style="background:#0b1220">
+            <td colspan="6" class="text-xs font-bold text-slate-400">TOTAL OUTSTANDING BILL DEBT</td>
+            <td class="text-right font-bold text-red-400" x-text="fmt(outstandingBillsTotal)"></td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
 </div>
 
 <!-- ╔══ CHEQUES ══╗ -->
 <div x-show="page==='cheques'" class="space-y-4 fu">
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
     <div class="card"><div class="text-xs text-slate-500 mb-1">Total</div><div class="text-xl font-bold text-white" x-text="fmt(cheques.reduce((s,c)=>s+(c.amount||0),0))"></div></div>
     <div class="card" style="border-color:rgba(245,158,11,.2)"><div class="text-xs text-slate-500 mb-1">Pending</div><div class="text-xl font-bold text-amber-400" x-text="cheques.filter(c=>c.status==='pending').length+' · '+fmt(cheques.filter(c=>c.status==='pending').reduce((s,c)=>s+(c.amount||0),0))"></div></div>
+    <!-- v30: cheques whose date has arrived and still need to be deposited -->
+    <div class="card" :style="chequesDueCount>0?'border-color:rgba(251,191,36,.6);box-shadow:0 0 0 1px rgba(251,191,36,.25)':'border-color:rgba(251,191,36,.35)'">
+      <div class="text-xs text-slate-500 mb-1">🏦 To Deposit</div>
+      <div class="text-xl font-bold text-amber-300" x-text="chequesDueCount+' · '+fmt(chequesDueTotal)"></div>
+      <div class="text-xs text-amber-500/80 mt-0.5" x-show="chequesDueCount>0" x-text="chequesDueForDeposit.filter(c=>c.daysWaiting>=7).length+' overdue 7+ days'"></div>
+    </div>
     <div class="card" style="border-color:rgba(16,185,129,.2)"><div class="text-xs text-slate-500 mb-1">Cleared</div><div class="text-xl font-bold text-emerald-400" x-text="fmt(cheques.filter(c=>c.status==='cleared').reduce((s,c)=>s+(c.amount||0),0))"></div></div>
     <div class="card" style="border-color:rgba(239,68,68,.2)"><div class="text-xs text-slate-500 mb-1">Bounced</div><div class="text-xl font-bold text-red-400" x-text="cheques.filter(c=>c.status==='bounced').length+' items'"></div></div>
   </div>
   <div class="flex flex-wrap items-center gap-2">
-    <select x-model="chequeStatusFilter" class="fi" style="max-width:160px"><option value="">All Status</option><option value="pending">Pending</option><option value="deposited">Deposited</option><option value="cleared">Cleared</option><option value="bounced">Bounced</option></select>
+    <select x-model="chequeStatusFilter" class="fi" style="max-width:160px"><option value="">All Status</option><option value="due">🏦 Due for Deposit</option><option value="pending">Pending</option><option value="deposited">Deposited</option><option value="cleared">Cleared</option><option value="bounced">Bounced</option></select>
     <button @click="openChequeModal()" class="btn btn-primary btn-sm ml-auto">+ Record Cheque</button>
+  </div>
+  <!-- ══ v30: DEPOSIT DUE BANNER ══ -->
+  <div x-show="chequesDueCount>0" x-cloak class="rounded-xl p-3 space-y-2" style="background:rgba(251,191,36,.07);border:1px solid rgba(251,191,36,.3)">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="text-sm font-bold text-amber-300">🏦 Cheques to deposit: <span x-text="chequesDueCount"></span></span>
+      <span class="text-xs text-amber-200/70">Total <strong x-text="fmt(chequesDueTotal)"></strong></span>
+      <button @click="printDueCheques()" class="btn btn-ghost btn-sm ml-auto">🖨️ Deposit List</button>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <template x-for="ch in chequesDueForDeposit.slice(0,12)" :key="ch.id">
+        <div class="px-2.5 py-1.5 rounded-lg text-xs" style="background:#0f172a;border:1px solid #334155">
+          <span class="font-mono font-bold" style="color:#60a5fa" x-text="ch.number"></span>
+          <span class="text-slate-400 ml-1" x-text="getCustomer(ch.customerId)?.shopName||'-'"></span>
+          <span class="font-bold text-amber-300 ml-1" x-text="fmt(ch.amount)"></span>
+          <span class="ml-1" :class="ch.daysWaiting>=7?'text-red-400':'text-amber-400'" x-text="ch.daysWaiting===0?'· today':'· '+ch.daysWaiting+'d waiting'"></span>
+        </div>
+      </template>
+      <div x-show="chequesDueForDeposit.length>12" class="text-xs text-slate-500 self-center" x-text="'+'+(chequesDueForDeposit.length-12)+' more'"></div>
+    </div>
   </div>
   <div class="flex flex-wrap items-center gap-2 p-3 rounded-xl" style="background:#080e1a;border:1px solid #1e293b">
     <span class="text-xs font-semibold text-slate-500 mr-1">Export &amp; Print:</span>
@@ -1745,7 +1841,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
   <div class="card p-0 overflow-hidden">
     <div class="tw">
       <table>
-        <thead><tr><th>Cheque #</th><th>Customer</th><th class="col-sm-hide">Bank</th><th class="text-right">Amount</th><th class="col-xs-hide">Date</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Cheque #</th><th>Customer</th><th class="col-sm-hide">Bank</th><th class="text-right">Amount</th><th class="col-xs-hide">Cheque Date</th><th>Deposit Due</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>
           <template x-for="ch in filteredCheques" :key="ch.id">
             <tr>
@@ -1754,6 +1850,16 @@ tr:hover td{background:rgba(99,102,241,.04)}
               <td class="text-slate-500 text-xs" x-text="ch.bank||'-'"></td>
               <td class="text-right font-semibold text-white" x-text="fmt(ch.amount)"></td>
               <td class="text-slate-400 text-xs" x-text="ch.chequeDate||'-'"></td>
+              <!-- v30: deposit fate -->
+              <td class="text-xs">
+                <template x-if="ch.status==='pending'">
+                  <span class="badge" :class="(ch.chequeDate&&ch.chequeDate<=todayISO)?(ch.chequeDate<=daysAgoISO(7)?'bg-red':'bg-amber'):'bg-blue'"
+                    x-text="!ch.chequeDate?'No date':(ch.chequeDate>todayISO?'in '+(daysBetweenISO(todayISO,ch.chequeDate))+'d':'DUE NOW · '+daysBetweenISO(ch.chequeDate,todayISO)+'d')"></span>
+                </template>
+                <template x-if="ch.status==='deposited'"><span class="badge bg-blue" x-text="'Deposited '+(ch.depositDate||'')"></span></template>
+                <template x-if="ch.status==='cleared'"><span class="badge bg-green" x-text="'Cleared '+(ch.clearanceDate||ch.depositDate||'')"></span></template>
+                <template x-if="ch.status==='bounced'"><span class="badge bg-red">Returned / Bounced</span></template>
+              </td>
               <td><span class="badge text-xs" :class="ch.status==='cleared'?'bg-green':ch.status==='bounced'?'bg-red':ch.status==='deposited'?'bg-blue':'bg-amber'" x-text="ch.status"></span></td>
               <td>
                 <div class="flex flex-wrap gap-1">
@@ -1766,7 +1872,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
               </td>
             </tr>
           </template>
-          <tr x-show="!filteredCheques.length"><td colspan="7" class="text-center text-slate-600 py-8">No cheques recorded.</td></tr>
+          <tr x-show="!filteredCheques.length"><td colspan="8" class="text-center text-slate-600 py-8">No cheques recorded.</td></tr>
         </tbody>
       </table>
     </div>
@@ -1775,11 +1881,13 @@ tr:hover td{background:rgba(99,102,241,.04)}
 
 <!-- ╔══ RETURNS ══╗ -->
 <div x-show="page==='returns'" class="space-y-4 fu">
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
     <div class="card text-center"><div class="text-xs text-slate-500 mb-1">Today</div><div class="text-xl font-bold text-white" x-text="fmt(returns.filter(r=>r.date===todayISO).reduce((s,r)=>s+r.total,0))"></div></div>
     <div class="card text-center"><div class="text-xs text-slate-500 mb-1">Total</div><div class="text-xl font-bold text-amber-400" x-text="returns.length"></div></div>
+    <div class="card text-center"><div class="text-xs text-slate-500 mb-1">Value</div><div class="text-xl font-bold text-white" x-text="fmt(returns.reduce((s,r)=>s+(r.total||0),0))"></div></div>
+    <!-- v30: how much has been deducted from bills -->
+    <div class="card text-center" style="border-color:rgba(251,191,36,.25)"><div class="text-xs text-slate-500 mb-1">Deducted from Bills</div><div class="text-xl font-bold text-amber-300" x-text="fmt(returns.reduce((s,r)=>s+(r.deducted||0),0))"></div></div>
     <div class="card text-center"><div class="text-xs text-slate-500 mb-1">Restocked</div><div class="text-xl font-bold text-emerald-400" x-text="returns.reduce((s,r)=>s+r.items.filter(i=>i.action==='restocked').length,0)"></div></div>
-    <div class="card text-center"><div class="text-xs text-slate-500 mb-1">Damaged</div><div class="text-xl font-bold text-red-400" x-text="returns.reduce((s,r)=>s+r.items.filter(i=>i.action==='damaged_stock').length,0)"></div></div>
   </div>
   <div class="flex flex-wrap items-center gap-2 justify-between">
     <p class="text-sm text-slate-500">Returns log</p>
@@ -1795,7 +1903,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
   <div class="card p-0 overflow-hidden">
     <div class="tw">
       <table>
-        <thead><tr><th>Return #</th><th>Date</th><th>Customer</th><th>Route</th><th>Items</th><th class="text-right">Value</th><th>Notes</th><th></th></tr></thead>
+        <thead><tr><th>Return #</th><th>Date</th><th>Customer</th><th class="col-xs-hide">Route</th><th>Bill</th><th class="col-xs-hide">Items</th><th class="text-right">Value</th><th class="text-right col-xs-hide">Deducted</th><th class="col-sm-hide">Notes</th><th></th></tr></thead>
         <tbody>
           <template x-for="r in returns.slice().reverse()" :key="r.id">
             <tr>
@@ -1803,13 +1911,15 @@ tr:hover td{background:rgba(99,102,241,.04)}
               <td class="text-slate-400 text-xs" x-text="r.date"></td>
               <td class="text-slate-300 text-sm" x-text="getCustomer(r.customerId)?.shopName||'-'"></td>
               <td><span class="badge bg-blue text-xs" x-text="'Route '+r.routeId"></span></td>
-              <td class="text-xs text-slate-400" x-text="r.items.length+' item(s)'"></td>
+              <td class="font-mono text-xs" style="color:#818cf8" x-text="r.invoiceId?(invoices.find(i=>i.id===r.invoiceId)?.number||'deleted'):'-'"></td>
+              <td class="text-xs text-slate-400 col-xs-hide" x-text="r.items.length+' item(s)'"></td>
               <td class="text-right font-semibold text-white" x-text="fmt(r.total)"></td>
-              <td class="text-slate-500 text-xs" x-text="r.notes||'-'"></td>
+              <td class="text-right text-xs font-semibold col-xs-hide" :class="(r.deducted||0)>0?'text-amber-300':'text-slate-600'" x-text="(r.deducted||0)>0?'- '+fmt(r.deducted):'-'"></td>
+              <td class="text-slate-500 text-xs col-sm-hide" x-text="r.notes||'-'"></td>
               <td><button @click="deleteReturn(r.id)" class="text-xs px-2 py-1 rounded font-semibold text-red-400" style="background:none;border:none;cursor:pointer">Del</button></td>
             </tr>
           </template>
-          <tr x-show="!returns.length"><td colspan="8" class="text-center text-slate-600 py-8">No returns recorded.</td></tr>
+          <tr x-show="!returns.length"><td colspan="10" class="text-center text-slate-600 py-8">No returns recorded.</td></tr>
         </tbody>
       </table>
     </div>
@@ -2193,7 +2303,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
             </tr>
           </template>
           <tr x-show="!staff.filter(m=>!staffStatusFilter||m.status===staffStatusFilter).length">
-            <td colspan="8" class="text-center text-slate-600 py-8" x-text="staff.length?'No staff match the selected filter.':'No staff records. Click \"+ Add Staff\" to begin.'"></td>
+            <td colspan="8" class="text-center text-slate-600 py-8" x-text="staff.length?'No staff match the selected filter.':'No staff records. Click + Add Staff to begin.'"></td>
           </tr>
         </tbody>
       </table>
@@ -2358,6 +2468,8 @@ tr:hover td{background:rgba(99,102,241,.04)}
         </div>
       </div>
       <div><label class="block text-xs text-slate-400 mb-1.5">Unit</label><select x-model="pf.unit" class="fi"><option>bottles</option><option>bags</option><option>packs</option><option>litres</option><option>kg</option><option>units</option></select></div>
+      <!-- v30: pack size used for loose-unit returns -->
+      <div><label class="block text-xs text-slate-400 mb-1.5">Units per Pack</label><input type="number" x-model.number="pf.packSize" class="fi" min="1" step="1" placeholder="1"/><p class="text-xs text-slate-600 mt-1">For loose returns. 1 = pack &amp; unit are the same.</p></div>
       <div><label class="block text-xs text-slate-400 mb-1.5">Cost Price</label><input type="number" x-model.number="pf.costPrice" class="fi"/></div>
       <div><label class="block text-xs text-slate-400 mb-1.5">Selling Price</label><input type="number" x-model.number="pf.sellingPrice" class="fi"/></div>
       <div><label class="block text-xs text-slate-400 mb-1.5">Min Stock Alert</label><input type="number" x-model.number="pf.minStock" class="fi"/></div>
@@ -2460,7 +2572,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
           <div class="sdd-list" x-show="_ddO.rc" x-cloak>
             <template x-for="c in customers.filter(c=>!_ddQ.rc||(c.shopName+(c.phone||'')).toLowerCase().includes(_ddQ.rc.toLowerCase()))" :key="c.id">
               <div class="sdd-item" :class="retF.customerId===c.id?'sel':''"
-                @mousedown.prevent="retF.customerId=c.id;_ddQ.rc='';_ddO.rc=false">
+                @mousedown.prevent="retF.customerId=c.id;retF.invoiceId='';_ddQ.rc='';_ddO.rc=false">
                 <div class="text-sm font-medium text-white" x-text="c.shopName"></div>
                 <div class="text-xs text-slate-500" x-text="'Route '+c.routeId+(c.phone?' · '+c.phone:'')"></div>
               </div>
@@ -2470,6 +2582,20 @@ tr:hover td{background:rgba(99,102,241,.04)}
         </div>
       </div>
       <div class="col-span-2 sm:col-span-1"><label class="block text-xs text-slate-400 mb-1.5">Date</label><input type="date" x-model="retF.date" class="fi"/></div>
+      <!-- v30: link the return to a bill so the value is deducted -->
+      <div class="col-span-2 sm:col-span-3">
+        <label class="block text-xs text-slate-400 mb-1.5">Deduct from Bill (optional)</label>
+        <select x-model="retF.invoiceId" class="fi" :disabled="!retF.customerId">
+          <option value="">No bill - apply to customer outstanding only</option>
+          <template x-for="inv in (retF.customerId?invoices.filter(i=>i.customerId===retF.customerId&&i.status!=='voided').sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[])" :key="inv.id">
+            <option :value="inv.id" x-text="inv.number+' · '+inv.date+' · Bal '+fmt(inv.balance)+' · '+getInvPayType(inv)"></option>
+          </template>
+        </select>
+        <label class="flex items-center gap-2 mt-2 text-xs text-slate-400" style="cursor:pointer">
+          <input type="checkbox" x-model="retF.deductFromBill"/>
+          <span>Deduct return value from the selected bill / customer debt</span>
+        </label>
+      </div>
     </div>
     <div class="p-3 rounded-xl mb-3" style="background:#1e293b">
       <div class="text-xs font-semibold text-slate-400 mb-2">Add Items</div>
@@ -2484,7 +2610,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
         <div class="sdd-list" x-show="_ddO.rp" x-cloak>
           <template x-for="p in products.filter(p=>!_ddQ.rp||(p.name+' '+p.variant).toLowerCase().includes(_ddQ.rp.toLowerCase())||p.sku.toLowerCase().includes(_ddQ.rp.toLowerCase()))" :key="p.id">
             <div class="sdd-item" :class="retNewItem.productId===p.id?'sel':''"
-              @mousedown.prevent="retNewItem.productId=p.id;_ddQ.rp='';_ddO.rp=false">
+              @mousedown.prevent="pickRetProduct(p)">
               <div>
                 <div class="text-sm font-medium text-white" x-text="p.name+' '+p.variant"></div>
                 <div class="text-xs font-mono mt-0.5" style="color:#818cf8" x-text="p.sku"></div>
@@ -2495,17 +2621,27 @@ tr:hover td{background:rgba(99,102,241,.04)}
           <div class="sdd-empty" x-show="!products.filter(p=>!_ddQ.rp||(p.name+' '+p.variant).toLowerCase().includes(_ddQ.rp.toLowerCase())||p.sku.toLowerCase().includes(_ddQ.rp.toLowerCase())).length">No products found</div>
         </div>
       </div>
-      <div class="grid grid-cols-3 gap-2 mb-2">
-        <input type="number" x-model.number="retNewItem.qty" class="fi text-center" placeholder="Qty" min="1"/>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
+        <input type="number" x-model.number="retNewItem.qty" class="fi text-center" placeholder="Qty" min="0.01" step="any"/>
+        <select x-model="retNewItem.unitMode" class="fi">
+          <option value="pack">📦 Pack</option>
+          <option value="unit">🔢 Unit (loose)</option>
+        </select>
+        <input type="number" x-model.number="retNewItem.unitsPerPack" class="fi text-center" min="1" step="1" :disabled="retNewItem.unitMode!=='unit'" :title="'1 pack = N units'" placeholder="Units/Pack"/>
         <select x-model="retNewItem.reason" class="fi"><option value="damaged">Damaged</option><option value="expired">Expired</option><option value="excess">Excess</option><option value="wrong_item">Wrong Item</option></select>
+      </div>
+      <div class="grid grid-cols-2 gap-2 mb-2">
         <select x-model="retNewItem.action" class="fi"><option value="restocked">Restock</option><option value="damaged_stock">Damaged</option></select>
+        <div class="text-xs text-slate-500 flex items-center px-1" x-show="retNewItem.unitMode==='unit'">
+          1 pack = <span class="font-bold text-slate-300 mx-1" x-text="retNewItem.unitsPerPack||1"></span> units → stock is restocked in pack-equivalent
+        </div>
       </div>
       <button @click="addRetItem()" class="btn btn-primary btn-sm">+ Add Item</button>
     </div>
     <div class="space-y-2 mb-3">
       <template x-for="(item,i) in retF.items" :key="i">
         <div class="flex items-center gap-2 p-2.5 rounded-xl text-xs" style="background:#1e293b">
-          <span class="flex-1 text-slate-300 font-medium" x-text="item.qty+'× '+item.name"></span>
+          <span class="flex-1 text-slate-300 font-medium" x-text="item.qty+' '+(item.unitMode==='unit'?'units':'pack(s)')+' × '+item.name"></span>
           <span class="badge bg-amber" x-text="item.reason"></span>
           <span class="font-bold text-white" x-text="fmt(item.total)"></span>
           <button @click="retF.items.splice(i,1)" style="background:none;border:none;cursor:pointer;color:#f87171;font-size:16px">✕</button>
@@ -3255,15 +3391,16 @@ function app(){
 
     // ── FORMS / MODALS ──
     modal:'', editId:null,
-    pf:{name:'',variant:'',sku:'',category:'Coconut Oil',unit:'bottles',costPrice:0,sellingPrice:0,minStock:50,description:'',initialStock:0,defaultDiscount:0,defaultDiscountType:'fixed'},
+    pf:{name:'',variant:'',sku:'',category:'Coconut Oil',unit:'bottles',packSize:1,costPrice:0,sellingPrice:0,minStock:50,description:'',initialStock:0,defaultDiscount:0,defaultDiscountType:'fixed'},
     cf:{shopName:'',ownerName:'',phone:'',address:'',routeId:'A',creditLimit:50000,outstanding:0,notes:''},
     // v16: payType replaced by payAmounts for multi-payment support
     invF:{routeId:'A',customerId:'',date:'',payAmounts:{cash:0,cheque:0,credit:0},discount:0,notes:''},
     _invPayLocked:false,  // prevents recursive update in auto-credit logic
     invItems:[], invNewItem:{productId:'',qty:1,price:0,discAmt:0,discType:'fixed'},
     chF:{number:'',customerId:'',invoiceId:'',bank:'',amount:0,chequeDate:'',depositDate:'',status:'pending',bounceReason:'',notes:''},
-    retF:{routeId:'A',customerId:'',invoiceId:'',date:'',notes:'',items:[]},
-    retNewItem:{productId:'',qty:1,reason:'damaged',action:'damaged_stock'},
+    // v30: returns can be entered in PACKS or loose UNITS and deducted from a bill
+    retF:{routeId:'A',customerId:'',invoiceId:'',date:'',notes:'',items:[],deductFromBill:true},
+    retNewItem:{productId:'',qty:1,unitMode:'pack',unitsPerPack:1,reason:'damaged',action:'damaged_stock'},
     payF:{invoiceId:'',customerId:'',staffId:'',mode:'customer',amount:0,payType:'cash',date:'',by:'',ref:'',notes:''},
     // v19: searchable dropdown state
     _ddQ:{bc:'',bp:'',pc:'',pp:'',cc:'',rc:'',rp:''},  // query strings (bc=billCust, bp=billProd, pc=payCust, cc=chequeCust, rc=retCust, rp=retProd, pp=payStaff)
@@ -3571,7 +3708,9 @@ function app(){
     getProduct(id){return this.products.find(p=>p.id===id)||{}},
     routeColor(id){return id==='A'||id==='Route A - Colombo South'?'#6366f1':id==='B'||id==='Route B - Colombo North'?'#14b8a6':'#f43f5e'},
     roleColor(role){const m={'Owner':'#6366f1','Super Admin':'#8b5cf6','Warehouse':'#10b981','Route Supervisor':'#14b8a6','Salesman':'#f59e0b','Accountant':'#3b82f6','Auditor':'#64748b','Route A':'#6366f1','Route B':'#14b8a6','Route C':'#f43f5e'};return m[role]||'#6366f1'},
-    getStock(productId){const w=this.warehouseStock.find(x=>x.productId===productId);return w?w.quantity:0},
+    getStock(productId){const w=this.warehouseStock.find(x=>x.productId===productId);return w?Math.round((w.quantity||0)*100)/100:0},
+    daysAgoISO(n){return new Date(Date.now()-(n||0)*864e5).toISOString().split('T')[0]},
+    daysBetweenISO(a,b){if(!a||!b)return 0;return Math.max(0,Math.round((new Date(b)-new Date(a))/864e5))},
 
     async adjustStock(productId,delta){
       let w=this.warehouseStock.find(x=>x.productId===productId);
@@ -3742,6 +3881,43 @@ function app(){
     get netReceivable(){return this.totalOutstanding-this.totalCustomerCredits},
     get pendingChequesTotal(){return this.cheques.filter(c=>c.status==='pending'||c.status==='deposited').reduce((s,c)=>s+(c.amount||0),0)},
     get pendingChequesCount(){return this.cheques.filter(c=>c.status==='pending'||c.status==='deposited').length},
+    // ── v30: cheques that are due to be deposited (cheque date reached, still pending) ──
+    get chequesDueForDeposit(){
+      const t=this.todayISO;
+      return this.cheques
+        .filter(c=>c.status==='pending'&&c.chequeDate&&c.chequeDate<=t)
+        .map(c=>{
+          const days=Math.max(0,Math.floor((new Date(t)-new Date(c.chequeDate))/864e5));
+          return {...c,daysWaiting:days,depositStatus:days>=7?'overdue':days>0?'due':'today'};
+        })
+        .sort((a,b)=>b.daysWaiting-a.daysWaiting);
+    },
+    get chequesDueTotal(){return this.chequesDueForDeposit.reduce((s,c)=>s+(parseFloat(c.amount)||0),0)},
+    get chequesDueCount(){return this.chequesDueForDeposit.length},
+    // ── v30: unpaid bills (old bills) with age ──
+    get outstandingBills(){
+      const q=(this.debtSearch||'').trim().toLowerCase();
+      return this.invoices
+        .filter(i=>i.status!=='voided'&&(parseFloat(i.balance)||0)>0)
+        .filter(i=>!this.debtRouteFilter||i.routeId===this.debtRouteFilter)
+        .filter(i=>{
+          if(!q)return true;
+          const c=this.getCustomer(i.customerId);
+          return (i.number||'').toLowerCase().includes(q)||(c.shopName||'').toLowerCase().includes(q)||(c.phone||'').toLowerCase().includes(q);
+        })
+        .map(i=>{
+          const days=Math.max(0,Math.floor((new Date(this.todayISO)-new Date(i.date||this.todayISO))/864e5));
+          return {...i,days,customerName:this.getCustomer(i.customerId)?.shopName||'-',ageBucket:days>90?'90+':days>60?'61-90':days>30?'31-60':'0-30'};
+        })
+        .sort((a,b)=>b.days-a.days||((parseFloat(b.balance)||0)-(parseFloat(a.balance)||0)));
+    },
+    get outstandingBillsTotal(){return this.outstandingBills.reduce((s,i)=>s+(parseFloat(i.balance)||0),0)},
+    get oldBillsTotal(){return this.outstandingBills.filter(i=>i.days>30).reduce((s,i)=>s+(parseFloat(i.balance)||0),0)},
+    get agingBuckets(){
+      const b={'0-30':{count:0,total:0},'31-60':{count:0,total:0},'61-90':{count:0,total:0},'90+':{count:0,total:0}};
+      this.outstandingBills.forEach(i=>{const k=i.ageBucket;if(b[k]){b[k].count++;b[k].total+=parseFloat(i.balance)||0;}});
+      return b;
+    },
     get lowStockItems(){return this.products.filter(p=>this.getStock(p.id)<p.minStock)},
     get filteredProducts(){return this.products.filter(p=>(!this.productSearch||(p.name+' '+p.variant+' '+p.sku).toLowerCase().includes(this.productSearch.toLowerCase()))&&(!this.catFilter||p.category===this.catFilter))},
     get filteredCustomers(){return this.customers.filter(c=>(!this.customerSearch||c.shopName.toLowerCase().includes(this.customerSearch.toLowerCase()))&&(!this.customerRouteFilter||c.routeId===this.customerRouteFilter))},
@@ -3808,7 +3984,13 @@ function app(){
           return (order[a.balType]||0)-(order[b.balType]||0)||(Math.abs(b.outstanding||0)-Math.abs(a.outstanding||0));
         });
     },
-    get filteredCheques(){return this.cheques.filter(c=>!this.chequeStatusFilter||c.status===this.chequeStatusFilter)},
+    get filteredCheques(){
+      return this.cheques.filter(c=>{
+        if(!this.chequeStatusFilter)return true;
+        if(this.chequeStatusFilter==='due')return c.status==='pending'&&c.chequeDate&&c.chequeDate<=this.todayISO;
+        return c.status===this.chequeStatusFilter;
+      });
+    },
     get reportData(){
       const n=new Date(),range=this.reportRange;
       let start='';
@@ -3876,7 +4058,7 @@ function app(){
     },
     openProductModal(p=null){
       this.editId=p?p.id:null;
-      this.pf=p?{...p}:{name:'',variant:'',sku:'',category:this.categories[0]||'',unit:'bottles',costPrice:0,sellingPrice:0,minStock:50,description:'',initialStock:0,defaultDiscount:0,defaultDiscountType:'fixed'};
+      this.pf=p?{...p}:{name:'',variant:'',sku:'',category:this.categories[0]||'',unit:'bottles',packSize:1,costPrice:0,sellingPrice:0,minStock:50,description:'',initialStock:0,defaultDiscount:0,defaultDiscountType:'fixed'};
       if(this.pf.defaultDiscountType===undefined) this.pf.defaultDiscountType='fixed'; // migrate old
       this.modal='product';
     },
@@ -4102,6 +4284,41 @@ function app(){
       let msg='✅ Invoice '+inv.number+' saved! Total: '+this.fmt(total);
       if(appliedCredit>0) msg+='\n💚 Credit balance '+this.fmt(appliedCredit)+' applied automatically.';
       alert(msg);
+    },
+    // ── v30: permanently DELETE a bill (stock + balance + linked payments/cheques) ──
+    async deleteInvoice(id){
+      const inv=this.invoices.find(i=>i.id===id); if(!inv)return;
+      if(!confirm('Delete bill '+inv.number+' permanently?\n\nStock will be restored and the customer balance corrected. This cannot be undone.'))return;
+      if(!confirm('Last check — really delete '+inv.number+'?'))return;
+      const wasVoid=inv.status==='voided';
+      // 1) restore stock (a voided bill already restored it)
+      if(!wasVoid){
+        // goods already returned against this bill were restocked earlier - do not add them twice
+        const alreadyBack={};
+        this.returns.filter(r=>r.invoiceId===id).forEach(r=>r.items.forEach(it=>{
+          if(it.action==='restocked')alreadyBack[it.productId]=(alreadyBack[it.productId]||0)+(it.stockQty!=null?it.stockQty:it.qty||0);
+        }));
+        for(const item of (inv.items||[])){
+          const restore=Math.max(0,(item.qty||0)-(alreadyBack[item.productId]||0));
+          alreadyBack[item.productId]=Math.max(0,(alreadyBack[item.productId]||0)-(item.qty||0));
+          if(restore>0) await this.adjustStock(item.productId, restore);
+        }
+      }
+      // 2) reverse the customer's outstanding (unpaid balance + credit that was consumed)
+      const c=this.customers.find(x=>x.id===inv.customerId);
+      if(c&&!wasVoid){
+        const owed=(parseFloat(inv.balance)||0)+(parseFloat(inv.creditApplied)||0);
+        if(owed>0){c.outstanding=(c.outstanding||0)-owed;await this.sbUpsert('customers',c);}
+      }
+      // 3) remove payments + cheques created for this bill
+      const pays=this.payments.filter(p=>p.invoiceId===id);
+      for(const p of pays){this.payments=this.payments.filter(x=>x.id!==p.id);await this.sbDelete('payments',p.id);}
+      const chs=this.cheques.filter(ch=>ch.invoiceId===id);
+      for(const ch of chs){this.cheques=this.cheques.filter(x=>x.id!==ch.id);await this.sbDelete('cheques',ch.id);}
+      // 4) remove the bill itself (returns stay in the returns log)
+      this.invoices=this.invoices.filter(i=>i.id!==id);
+      await this.sbDelete('invoices',id);
+      alert('🗑️ Bill '+inv.number+' deleted. Stock restored'+(pays.length?' · '+pays.length+' payment(s) removed':'')+(chs.length?' · '+chs.length+' cheque(s) removed':'')+'.');
     },
     async voidInvoice(id){
       if(!confirm('Void this invoice? Stock will be restored.'))return;
@@ -5330,21 +5547,75 @@ function app(){
     // ══════════════════════════════════════════════════════════════
     // RETURNS CRUD
     // ══════════════════════════════════════════════════════════════
-    openReturnModal(){this.retF={routeId:'A',customerId:'',invoiceId:'',date:this.todayISO,notes:'',items:[]};this.retNewItem={productId:'',qty:1,reason:'damaged',action:'damaged_stock'};this.editId=null;this.modal='return';},
+    openReturnModal(inv=null){
+      const customerId=inv?(inv.customerId||''):'';
+      this.retF={routeId:inv?(inv.routeId||'A'):'A',customerId,invoiceId:inv?inv.id:'',date:this.todayISO,notes:'',items:[],deductFromBill:true};
+      this.retNewItem={productId:'',qty:1,unitMode:'pack',unitsPerPack:1,reason:'damaged',action:'damaged_stock'};
+      this.editId=null;this.modal='return';
+    },
+    // v30: remember the product's pack size when picking it for a return
+    pickRetProduct(p){
+      this.retNewItem.productId=p.id;
+      this.retNewItem.unitsPerPack=Math.max(1,parseInt(p.packSize)||1);
+      this._ddQ.rp='';this._ddO.rp=false;
+    },
     addRetItem(){
       if(!this.retNewItem.productId)return alert('Select a product');
       const p=this.products.find(x=>x.id===this.retNewItem.productId);
-      const qty=parseInt(this.retNewItem.qty)||1;
-      this.retF.items.push({productId:p.id,name:p.name+' '+p.variant,qty,price:p.sellingPrice,total:qty*p.sellingPrice,reason:this.retNewItem.reason,action:this.retNewItem.action});
-      this.retNewItem={productId:'',qty:1,reason:'damaged',action:'damaged_stock'};
+      const mode=this.retNewItem.unitMode||'pack';
+      const perPack=Math.max(1,parseFloat(this.retNewItem.unitsPerPack)||parseInt(p.packSize)||1);
+      const qty=parseFloat(this.retNewItem.qty)||0;
+      if(qty<=0)return alert('Enter a valid quantity');
+      const pricePerPack=parseFloat(p.sellingPrice)||0;
+      // Units are priced as a fraction of the pack price
+      const total=mode==='unit' ? qty*(pricePerPack/perPack) : qty*pricePerPack;
+      // Stock is always kept in the product's own unit (pack-equivalent)
+      const stockQty=mode==='unit' ? qty/perPack : qty;
+      this.retF.items.push({
+        productId:p.id,name:p.name+' '+p.variant,qty,unitMode:mode,unitsPerPack:perPack,
+        price:pricePerPack,total:Math.round(total*100)/100,
+        stockQty:Math.round(stockQty*1000)/1000,
+        reason:this.retNewItem.reason,action:this.retNewItem.action
+      });
+      this.retNewItem={productId:'',qty:1,unitMode:'pack',unitsPerPack:1,reason:'damaged',action:'damaged_stock'};
     },
     async saveReturn(){
       if(!this.retF.customerId)return alert('Select a customer');
       if(!this.retF.items.length)return alert('Add at least one item');
-      const ret={id:this.gid(),number:'RET-'+String(this.returns.length+1).padStart(4,'0'),routeId:this.retF.routeId,customerId:this.retF.customerId,invoiceId:this.retF.invoiceId,date:this.retF.date,items:[...this.retF.items],total:this.retF.items.reduce((s,i)=>s+i.total,0),notes:this.retF.notes};
-      for(const item of ret.items){if(item.action==='restocked') await this.adjustStock(item.productId,item.qty);}
+      const total=this.retF.items.reduce((s,i)=>s+(parseFloat(i.total)||0),0);
+      const ret={id:this.gid(),number:'RET-'+String(this.returns.length+1).padStart(4,'0'),routeId:this.retF.routeId,customerId:this.retF.customerId,invoiceId:this.retF.invoiceId,date:this.retF.date,items:[...this.retF.items],total,notes:this.retF.notes,deducted:0};
+      for(const item of ret.items){
+        if(item.action==='restocked') await this.adjustStock(item.productId,(item.stockQty!=null?item.stockQty:item.qty));
+      }
       this.returns.push(ret); await this.sbUpsert('returns',ret);
-      this.modal=''; alert('✅ Return '+ret.number+' recorded!');
+
+      // ── v30: deduct the return value from the bill / customer debt ──
+      let deducted=0;
+      if(this.retF.deductFromBill!==false){
+        const inv=ret.invoiceId?this.invoices.find(i=>i.id===ret.invoiceId):null;
+        if(inv){
+          inv.originalTotal=inv.originalTotal||inv.total||0;
+          inv.returnTotal=Math.round(((inv.returnTotal||0)+total)*100)/100;
+          inv.total=Math.max(0,Math.round(((inv.total||0)-total)*100)/100);
+          inv.balance=Math.max(0,Math.round(((inv.total||0)-(inv.paid||0))*100)/100);
+          inv.status=inv.balance<=0?'paid':'partial';
+          await this.sbUpsert('invoices',inv);
+        }
+        // Reduce what the shop owes; any surplus becomes a credit balance
+        const c=this.customers.find(x=>x.id===ret.customerId);
+        if(c){
+          c.outstanding=Math.round(((c.outstanding||0)-total)*100)/100;
+          await this.sbUpsert('customers',c);
+        }
+        deducted=total;
+        ret.deducted=total;
+        if(inv) ret.deductedFrom=inv.number;
+        await this.sbUpsert('returns',ret);
+      }
+      this.modal='';
+      let msg='✅ Return '+ret.number+' recorded! Value: '+this.fmt(total);
+      if(deducted>0) msg+='\n💸 '+this.fmt(deducted)+' deducted from '+(ret.deductedFrom?('bill '+ret.deductedFrom):'the customer\'s outstanding')+'.';
+      alert(msg);
     },
     async deleteReturn(id){if(!confirm('Delete?'))return;this.returns=this.returns.filter(r=>r.id!==id);await this.sbDelete('returns',id);},
 
@@ -5686,14 +5957,29 @@ function app(){
     exportDebtsCSV(){this.dlCSV([this._debtHdrs(),...this._debtRows()],'debts')},
     exportDebtsExcel(){this.exportTableExcel('Debt Ledger',this._debtHdrs(),this._debtRows(),'debts')},
     exportDebtsPDF(){this.printTableWin('Debt Ledger',this.settings.businessName||'UniPOS ERP',this._debtHdrs(),this._debtRows())},
+    // v30: old bills / bill-level debt report
+    _billDebtRows(){return this.outstandingBills.map(b=>[b.number,b.date,b.days+' days',b.customerName,'Route '+b.routeId,'Rs. '+Math.round((b.total||0)).toLocaleString(),'Rs. '+Math.round((b.returnTotal||0)).toLocaleString(),'Rs. '+Math.round((b.balance||0)).toLocaleString(),b.ageBucket])},
+    _billDebtHdrs(){return['Bill #','Date','Age','Customer','Route','Bill Total','Returns','Balance','Bucket']},
+    printOutstandingBills(){
+      const rows=this._billDebtRows();
+      rows.push(['','','','','','','TOTAL','Rs. '+Math.round(this.outstandingBillsTotal).toLocaleString(),'']);
+      this.printTableWin('Outstanding Bills (Bill Debt)',this.settings.businessName||'UniPOS ERP',this._billDebtHdrs(),rows);
+    },
     _chequeRows(){return this.filteredCheques.map(ch=>[ch.number,this.getCustomer(ch.customerId)?.shopName||'-',ch.bank||'-','Rs. '+Math.round(ch.amount||0).toLocaleString(),ch.chequeDate||'-',ch.depositDate||'-',ch.clearanceDate||'-',ch.status.toUpperCase(),ch.bounceReason||'-'])},
     _chequeHdrs(){return['Cheque #','Customer','Bank','Amount','Cheque Date','Deposit Date','Clearance Date','Status','Bounce Reason']},
     printCheques(){this.printTableWin('Cheque Management',this.settings.businessName||'UniPOS ERP',this._chequeHdrs(),this._chequeRows())},
     exportChequesCSV(){this.dlCSV([this._chequeHdrs(),...this._chequeRows()],'cheques')},
     exportChequesExcel(){this.exportTableExcel('Cheques',this._chequeHdrs(),this._chequeRows(),'cheques')},
     exportChequesPDF(){this.printTableWin('Cheque Management',this.settings.businessName||'UniPOS ERP',this._chequeHdrs(),this._chequeRows())},
-    _returnRows(){return this.returns.slice().reverse().map(r=>[r.number,r.date,this.getCustomer(r.customerId)?.shopName||'-','Route '+r.routeId,r.items.length+' item(s)',r.items.map(i=>i.qty+'× '+i.name+' ('+i.reason+')').join('; '),'Rs. '+Math.round(r.total).toLocaleString(),r.notes||'-'])},
-    _returnHdrs(){return['Return #','Date','Customer','Route','Count','Items','Value','Notes']},
+    // v30: bank deposit list for cheques that are due
+    printDueCheques(){
+      const list=this.chequesDueForDeposit;
+      const rows=list.map(c=>[c.number,this.getCustomer(c.customerId)?.shopName||'-',c.bank||'-','Rs. '+Math.round(c.amount||0).toLocaleString(),c.chequeDate||'-',c.daysWaiting+' days']);
+      rows.push(['','','','Rs. '+Math.round(this.chequesDueTotal).toLocaleString(),'','']);
+      this.printTableWin('Cheques Due for Deposit',this.settings.businessName||'UniPOS ERP',['Cheque #','Customer','Bank','Amount','Cheque Date','Waiting'],rows);
+    },
+    _returnRows(){return this.returns.slice().reverse().map(r=>[r.number,r.date,this.getCustomer(r.customerId)?.shopName||'-','Route '+r.routeId,r.invoiceId?(this.invoices.find(i=>i.id===r.invoiceId)?.number||'-'):'-',r.items.length+' item(s)',r.items.map(i=>i.qty+(i.unitMode==='unit'?' units':' pack')+' × '+i.name+' ('+i.reason+')').join('; '),'Rs. '+Math.round(r.total).toLocaleString(),'Rs. '+Math.round(r.deducted||0).toLocaleString(),r.notes||'-'])},
+    _returnHdrs(){return['Return #','Date','Customer','Route','Bill #','Count','Items','Value','Deducted','Notes']},
     printReturns(){this.printTableWin('Returns Management',this.settings.businessName||'UniPOS ERP',this._returnHdrs(),this._returnRows())},
     exportReturnsCSV(){this.dlCSV([this._returnHdrs(),...this._returnRows()],'returns')},
     exportReturnsExcel(){this.exportTableExcel('Returns',this._returnHdrs(),this._returnRows(),'returns')},
