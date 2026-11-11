@@ -1508,13 +1508,13 @@ tr:hover td{background:rgba(99,102,241,.04)}
                 </td>
                 <td><span class="badge text-xs" :class="inv.status==='paid'?'bg-green':inv.status==='voided'?'bg-red':'bg-amber'" x-text="inv.status"></span></td>
                 <td>
-                  <div class="flex gap-1">
+                  <div class="flex flex-wrap gap-1">
                     <button x-show="inv.balance>0&&inv.status!=='voided'" @click="openPaymentModal(inv)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(5,150,105,.15);color:#34d399;border:none;cursor:pointer">Pay</button>
                     <button x-show="inv.status!=='voided'" @click="voidInvoice(inv.id)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(239,68,68,.1);color:#f87171;border:none;cursor:pointer">Void</button>
                     <!-- v30: record a return against this bill -->
                     <button x-show="inv.status!=='voided'" @click="openReturnModal(inv)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(251,191,36,.12);color:#fbbf24;border:none;cursor:pointer">↩ Return</button>
                     <!-- v30: permanent delete -->
-                    <button @click="deleteInvoice(inv.id)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(239,68,68,.18);color:#fca5a5;border:1px solid rgba(239,68,68,.35);cursor:pointer">🗑 Del</button>
+                    <button x-show="canDeleteBill" @click="deleteInvoice(inv.id)" class="text-xs px-2 py-1 rounded font-semibold" style="background:rgba(239,68,68,.18);color:#fca5a5;border:1px solid rgba(239,68,68,.35);cursor:pointer">🗑 Del</button>
                   </div>
                 </td>
               </tr>
@@ -1767,7 +1767,7 @@ tr:hover td{background:rgba(99,102,241,.04)}
               <td><span class="badge text-xs" :class="b.days>90?'bg-red':b.days>30?'bg-amber':'bg-green'" x-text="b.days+'d'"></span></td>
               <td class="text-slate-300 text-xs" x-text="b.customerName"></td>
               <td class="text-right text-slate-400 text-xs col-sm-hide">
-                <span x-text="fmt(b.total)"></span>
+                <span x-text="fmt(b.originalTotal||b.total)"></span>
                 <div x-show="(b.returnTotal||0)>0" class="text-xs" style="color:#fbbf24" x-text="'↩ -'+fmt(b.returnTotal)"></div>
               </td>
               <td class="text-right text-emerald-400 text-xs col-xs-hide" x-text="fmt(b.paid)"></td>
@@ -3310,6 +3310,8 @@ function app(){
     ],
     canAccess(pg){ return (this.rolePages[this.currentUser?.role||'']||[]).includes(pg); },
     get canSeeInvoiceList(){ return ['Owner','Super Admin','Accountant','Auditor'].includes(this.currentUser?.role||''); },
+    // v30.1: permanent bill deletion is restricted to finance/admin roles
+    get canDeleteBill(){ return ['Owner','Super Admin','Accountant'].includes(this.currentUser?.role||''); },
     get mobileNavItems(){ return this.allNavItems.filter(i=>this.canAccess(i.page)).slice(0,5); },
 
     // ── DISPATCH REQUEST STATE ──
@@ -3709,7 +3711,8 @@ function app(){
     routeColor(id){return id==='A'||id==='Route A - Colombo South'?'#6366f1':id==='B'||id==='Route B - Colombo North'?'#14b8a6':'#f43f5e'},
     roleColor(role){const m={'Owner':'#6366f1','Super Admin':'#8b5cf6','Warehouse':'#10b981','Route Supervisor':'#14b8a6','Salesman':'#f59e0b','Accountant':'#3b82f6','Auditor':'#64748b','Route A':'#6366f1','Route B':'#14b8a6','Route C':'#f43f5e'};return m[role]||'#6366f1'},
     getStock(productId){const w=this.warehouseStock.find(x=>x.productId===productId);return w?Math.round((w.quantity||0)*100)/100:0},
-    daysAgoISO(n){return new Date(Date.now()-(n||0)*864e5).toISOString().split('T')[0]},
+    // v30.1: derive from todayISO so it always matches the app's own "today"
+    daysAgoISO(n){const d=new Date((this.todayISO||new Date().toISOString().split('T')[0])+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-(n||0));return d.toISOString().split('T')[0]},
     daysBetweenISO(a,b){if(!a||!b)return 0;return Math.max(0,Math.round((new Date(b)-new Date(a))/864e5))},
 
     async adjustStock(productId,delta){
@@ -4287,8 +4290,10 @@ function app(){
     },
     // ── v30: permanently DELETE a bill (stock + balance + linked payments/cheques) ──
     async deleteInvoice(id){
+      if(!this.canDeleteBill)return alert('⛔ Only Owner, Super Admin or Accountant can delete bills.');
       const inv=this.invoices.find(i=>i.id===id); if(!inv)return;
-      if(!confirm('Delete bill '+inv.number+' permanently?\n\nStock will be restored and the customer balance corrected. This cannot be undone.'))return;
+      const linkedReturns=this.returns.filter(r=>r.invoiceId===id).length;
+      if(!confirm('Delete bill '+inv.number+' permanently?\n\nStock will be restored and the customer balance corrected.'+(linkedReturns?'\n⚠️ '+linkedReturns+' return(s) are linked to this bill — they stay in the returns log.':'')+'\nThis cannot be undone.'))return;
       if(!confirm('Last check — really delete '+inv.number+'?'))return;
       const wasVoid=inv.status==='voided';
       // 1) restore stock (a voided bill already restored it)
@@ -5598,7 +5603,7 @@ function app(){
           inv.returnTotal=Math.round(((inv.returnTotal||0)+total)*100)/100;
           inv.total=Math.max(0,Math.round(((inv.total||0)-total)*100)/100);
           inv.balance=Math.max(0,Math.round(((inv.total||0)-(inv.paid||0))*100)/100);
-          inv.status=inv.balance<=0?'paid':'partial';
+          inv.status=inv.balance<=0?'paid':((inv.paid||0)>0?'partial':'unpaid');
           await this.sbUpsert('invoices',inv);
         }
         // Reduce what the shop owes; any surplus becomes a credit balance
@@ -5607,17 +5612,53 @@ function app(){
           c.outstanding=Math.round(((c.outstanding||0)-total)*100)/100;
           await this.sbUpsert('customers',c);
         }
-        deducted=total;
-        ret.deducted=total;
-        if(inv) ret.deductedFrom=inv.number;
-        await this.sbUpsert('returns',ret);
+        // only count it as deducted when there was something to deduct from
+        if(inv||c){
+          deducted=total;
+          ret.deducted=total;
+          if(inv) ret.deductedFrom=inv.number;
+          await this.sbUpsert('returns',ret);
+        }
       }
       this.modal='';
       let msg='✅ Return '+ret.number+' recorded! Value: '+this.fmt(total);
       if(deducted>0) msg+='\n💸 '+this.fmt(deducted)+' deducted from '+(ret.deductedFrom?('bill '+ret.deductedFrom):'the customer\'s outstanding')+'.';
       alert(msg);
     },
-    async deleteReturn(id){if(!confirm('Delete?'))return;this.returns=this.returns.filter(r=>r.id!==id);await this.sbDelete('returns',id);},
+    // v30.1: deleting a return now fully reverses it (stock + bill/customer deduction)
+    async deleteReturn(id){
+      const ret=this.returns.find(r=>r.id===id); if(!ret)return;
+      const ded=parseFloat(ret.deducted)||0;
+      const msg='Delete return '+(ret.number||'')+'?\n\n'+(ded>0?('Bill/customer balance will be increased back by '+this.fmt(ded)+'.\n'):'')+'Restocked items will be removed from stock again.';
+      if(!confirm(msg))return;
+      // 1) undo the stock restock
+      for(const item of (ret.items||[])){
+        if(item.action==='restocked'){
+          const q=(item.stockQty!=null?item.stockQty:item.qty)||0;
+          if(q>0) await this.adjustStock(item.productId,-q);
+        }
+      }
+      // 2) undo the financial deduction from the bill / customer
+      if(ded>0){
+        const inv=ret.invoiceId?this.invoices.find(i=>i.id===ret.invoiceId):null;
+        if(inv&&inv.status!=='voided'){
+          inv.total=Math.round(((inv.total||0)+ded)*100)/100;
+          inv.returnTotal=Math.max(0,Math.round(((inv.returnTotal||0)-ded)*100)/100);
+          inv.balance=Math.max(0,Math.round(((inv.total||0)-(inv.paid||0))*100)/100);
+          inv.status=inv.balance<=0?'paid':((inv.paid||0)>0?'partial':'unpaid');
+          await this.sbUpsert('invoices',inv);
+        }
+        const c=this.customers.find(x=>x.id===ret.customerId);
+        if(c){
+          c.outstanding=Math.round(((c.outstanding||0)+ded)*100)/100;
+          await this.sbUpsert('customers',c);
+        }
+      }
+      // 3) remove the log entry
+      this.returns=this.returns.filter(r=>r.id!==id);
+      await this.sbDelete('returns',id);
+      alert('🗑️ Return '+(ret.number||'')+' deleted'+(ded>0?' · '+this.fmt(ded)+' re-added to the balance':'')+'.');
+    },
 
     // ══════════════════════════════════════════════════════════════
     // PAYMENTS CRUD
@@ -5958,7 +5999,7 @@ function app(){
     exportDebtsExcel(){this.exportTableExcel('Debt Ledger',this._debtHdrs(),this._debtRows(),'debts')},
     exportDebtsPDF(){this.printTableWin('Debt Ledger',this.settings.businessName||'UniPOS ERP',this._debtHdrs(),this._debtRows())},
     // v30: old bills / bill-level debt report
-    _billDebtRows(){return this.outstandingBills.map(b=>[b.number,b.date,b.days+' days',b.customerName,'Route '+b.routeId,'Rs. '+Math.round((b.total||0)).toLocaleString(),'Rs. '+Math.round((b.returnTotal||0)).toLocaleString(),'Rs. '+Math.round((b.balance||0)).toLocaleString(),b.ageBucket])},
+    _billDebtRows(){return this.outstandingBills.map(b=>[b.number,b.date,b.days+' days',b.customerName,'Route '+b.routeId,'Rs. '+Math.round((b.originalTotal||b.total||0)).toLocaleString(),'Rs. '+Math.round((b.returnTotal||0)).toLocaleString(),'Rs. '+Math.round((b.balance||0)).toLocaleString(),b.ageBucket])},
     _billDebtHdrs(){return['Bill #','Date','Age','Customer','Route','Bill Total','Returns','Balance','Bucket']},
     printOutstandingBills(){
       const rows=this._billDebtRows();
