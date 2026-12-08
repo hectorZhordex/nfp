@@ -1260,6 +1260,14 @@ tr:hover td{background:rgba(99,102,241,.04)}
               <div><span class="text-slate-500">📅 Last Pay:</span> <span class="text-slate-300" x-text="getLastPayDate(invF.customerId)"></span></div>
               <div><span class="text-slate-500">📊 Credit Limit:</span> <span class="text-slate-300" x-text="fmt(getCustomer(invF.customerId)?.creditLimit||0)"></span></div>
             </div>
+            <!-- v32: debt + this bill + returns + net, each shown separately -->
+            <div class="text-xs rounded-lg p-2 space-y-0.5" style="background:#0b1220;border:1px solid #1e293b">
+              <div class="flex justify-between"><span class="text-slate-500">📋 Existing debt</span><span class="text-red-400 font-semibold" x-text="fmt(invPrevDebt)"></span></div>
+              <div class="flex justify-between"><span class="text-slate-500">🧾 This bill</span><span class="text-slate-300" x-text="fmt(invGoodsTotal)"></span></div>
+              <div class="flex justify-between" x-show="invReturnTotal>0"><span class="text-slate-500">↩ Returns</span><span class="font-semibold" style="color:#fbbf24" x-text="'- '+fmt(invReturnTotal)"></span></div>
+              <div class="flex justify-between" x-show="invReturnTotal>0"><span class="text-slate-500">➡️ Net bill</span><span class="text-slate-200 font-semibold" x-text="fmt(invNetBill)"></span></div>
+              <div class="flex justify-between border-t border-slate-800 pt-1 mt-1"><span class="text-slate-400 font-semibold">💰 Total payable</span><span class="text-white font-bold" x-text="fmt(invTotalPayable)"></span></div>
+            </div>
             <!-- Credit limit exceeded warning -->
             <div x-show="getCustomer(invF.customerId)?.outstanding>(getCustomer(invF.customerId)?.creditLimit||0)" class="text-xs rounded-lg px-2 py-1.5" style="background:rgba(239,68,68,.1);color:#f87171;border:1px solid rgba(239,68,68,.25)">
               ⚠️ Credit limit exceeded by <strong x-text="fmt((getCustomer(invF.customerId)?.outstanding||0)-(getCustomer(invF.customerId)?.creditLimit||0))"></strong>
@@ -1388,6 +1396,57 @@ tr:hover td{background:rgba(99,102,241,.04)}
             </div>
           </template>
         </div>
+        <!-- v32: returns taken on this bill, deducted from the bill itself -->
+        <div class="p-3 rounded-xl space-y-2" style="background:#0f172a;border:1px solid rgba(251,191,36,.3)">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold" style="color:#fbbf24">↩ Returns on this bill</span>
+            <span class="text-xs font-bold" style="color:#fbbf24" x-text="invReturns.length?('- '+fmt(invReturnTotal)):'—'"></span>
+          </div>
+          <select x-model="invRet.productId" @change="onInvRetProduct()" class="fi text-xs py-2">
+            <option value="">Select product to return...</option>
+            <template x-for="p in products" :key="p.id">
+              <option :value="p.id" x-text="p.name+' '+p.variant+' · '+fmt(p.sellingPrice)+'/'+p.unit"></option>
+            </template>
+          </select>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-xs text-slate-600 mb-1">Return Qty</label>
+              <input type="number" x-model.number="invRet.qty" class="fi text-center text-xs py-2" min="0.01" step="any" placeholder="0"/>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-600 mb-1">Counting as</label>
+              <select x-model="invRet.unitMode" class="fi text-xs py-2">
+                <option value="pack">📦 Pack</option>
+                <option value="unit">🔢 Unit (loose)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-600 mb-1">Reason</label>
+              <select x-model="invRet.reason" class="fi text-xs py-2"><option value="damaged">Damaged</option><option value="expired">Expired</option><option value="excess">Excess</option><option value="wrong_item">Wrong Item</option></select>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-600 mb-1">Stock</label>
+              <select x-model="invRet.action" class="fi text-xs py-2"><option value="restocked">Restock</option><option value="damaged_stock">Damaged</option></select>
+            </div>
+          </div>
+          <div x-show="invRet.unitMode==='unit'" class="flex items-center gap-2 text-xs text-slate-500">
+            <span>1 pack =</span>
+            <input type="number" x-model.number="invRet.unitsPerPack" class="fi text-center text-xs py-1" min="1" step="1" style="width:64px"/>
+            <span>units</span>
+          </div>
+          <button @click="addInvReturn()" class="btn w-full text-sm" style="background:rgba(251,191,36,.14);color:#fbbf24;border:1px solid rgba(251,191,36,.35)">+ Add Return to Bill</button>
+          <div class="space-y-1.5">
+            <template x-for="(r,i) in invReturns" :key="i">
+              <div class="flex items-center gap-2 p-2 rounded-lg text-xs" style="background:#1e293b">
+                <span class="flex-1 text-slate-300 font-medium truncate" x-text="r.qty+' '+(r.unitMode==='unit'?'units':'pack(s)')+' × '+r.name"></span>
+                <span class="badge bg-amber" style="font-size:10px" x-text="r.action==='restocked'?'restock':'damaged'"></span>
+                <span class="font-bold" style="color:#fbbf24" x-text="'- '+fmt(r.total)"></span>
+                <button @click="invReturns.splice(i,1)" style="background:none;border:none;cursor:pointer;color:#f87171;font-size:15px">✕</button>
+              </div>
+            </template>
+            <div x-show="!invReturns.length" class="text-xs text-slate-600 text-center py-1">No returns on this bill.</div>
+          </div>
+        </div>
         <!-- v26: itemized invoice totals with discount breakdown -->
         <div class="p-3 rounded-xl space-y-1.5" style="background:#1e293b">
           <div class="flex justify-between text-xs text-slate-400">
@@ -1412,7 +1471,31 @@ tr:hover td{background:rgba(99,102,241,.04)}
             <span>✨ Total Savings</span><span x-text="'- '+fmt(invTotalDiscounts)"></span>
           </div>
           <div class="flex justify-between font-bold text-white border-t border-slate-700 pt-2" style="font-size:14px">
-            <span>NET TOTAL</span><span x-text="fmt(invTotal)"></span>
+            <span>BILL TOTAL (goods)</span><span x-text="fmt(invGoodsTotal)"></span>
+          </div>
+          <!-- v32: returns deducted from this bill -->
+          <div x-show="invReturnTotal>0" class="flex justify-between text-xs font-semibold" style="color:#fbbf24">
+            <span>↩ Returns on this bill</span><span x-text="'- '+fmt(invReturnTotal)"></span>
+          </div>
+          <div x-show="invReturnTotal>0" class="flex justify-between font-bold rounded-lg px-2 py-1.5" style="background:rgba(251,191,36,.1);color:#fde68a;border:1px solid rgba(251,191,36,.25)">
+            <span>NET BILL (after returns)</span><span x-text="fmt(invNetBill)"></span>
+          </div>
+          <!-- v31/v32: previous debt is added to show what the shop owes in total -->
+          <div x-show="invF.customerId&&invPrevDebt>0" class="flex justify-between text-xs font-semibold" style="color:#f87171">
+            <span>📋 Previous Debt</span><span x-text="'+ '+fmt(invPrevDebt)"></span>
+          </div>
+          <div x-show="invF.customerId" class="flex justify-between font-bold rounded-lg px-2 py-2" style="font-size:14px;background:rgba(99,102,241,.12);color:#c7d2fe;border:1px solid rgba(99,102,241,.25)">
+            <span>💰 TOTAL PAYABLE</span><span x-text="fmt(invTotalPayable)"></span>
+          </div>
+          <div x-show="invF.customerId&&invTender>0" class="flex justify-between text-xs font-semibold" style="color:#34d399">
+            <span>💵 Paid now</span><span x-text="'- '+fmt(invTender)"></span>
+          </div>
+          <div x-show="invF.customerId&&invTender>0" class="flex justify-between font-bold rounded-lg px-2 py-1.5" :style="invOverpay>0?'background:rgba(52,211,153,.1);color:#34d399;border:1px solid rgba(52,211,153,.25)':'background:rgba(239,68,68,.1);color:#fca5a5;border:1px solid rgba(239,68,68,.25)'">
+            <span x-text="invOverpay>0?'💚 CREDIT AFTER BILL':'🔴 REMAINING DEBT'"></span>
+            <span x-text="fmt(invOverpay>0?invOverpay:invRemainingDebt)"></span>
+          </div>
+          <div x-show="invF.customerId&&invPrevCredit>0" class="text-xs rounded-lg px-2 py-1.5" style="background:rgba(16,185,129,.08);color:#34d399;border:1px solid rgba(16,185,129,.2)">
+            💚 Shop has <strong x-text="fmt(invPrevCredit)"></strong> credit available (auto-applied on save).
           </div>
         </div>
         <div>
@@ -1437,13 +1520,40 @@ tr:hover td{background:rgba(99,102,241,.04)}
             <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800">
               <div class="flex items-center gap-1.5">
                 <span class="text-slate-500">Allocated:</span>
-                <span class="font-bold" :class="Math.abs(invTotalPaid-invTotal)<0.01?'text-emerald-400':'text-amber-400'" x-text="fmt(invTotalPaid)"></span>
+                <span class="font-bold" :class="Math.abs(invTotalPaid-invNetBill)<0.01?'text-emerald-400':'text-amber-400'" x-text="fmt(invTotalPaid)"></span>
               </div>
               <div class="flex items-center gap-1.5 justify-end">
                 <span class="text-slate-500">Remaining:</span>
-                <span class="font-bold" :class="invUnallocated===0?'text-emerald-400':'text-amber-400'" x-text="invUnallocated===0?'Fully Allocated':fmt(invUnallocated)+' → Credit'"></span>
+                <span class="font-bold" :class="invUnallocated===0?'text-emerald-400':'text-amber-400'" x-text="invUnallocated===0?'Bill covered':fmt(invUnallocated)+' unpaid → debt'"></span>
               </div>
             </div>
+            <!-- v32: whole-debt running summary (goods → returns → net → debt → payable → paid → remaining) -->
+            <div class="text-xs rounded-lg px-2 py-1.5 space-y-0.5" x-show="invF.customerId" style="background:#0b1220;border:1px solid #1e293b">
+              <div class="flex justify-between"><span class="text-slate-500">Bill (goods)</span><span class="text-slate-300" x-text="fmt(invGoodsTotal)"></span></div>
+              <div class="flex justify-between" x-show="invReturnTotal>0"><span class="text-slate-500">Returns on this bill</span><span class="font-semibold" style="color:#fbbf24" x-text="'- '+fmt(invReturnTotal)"></span></div>
+              <div class="flex justify-between" x-show="invReturnTotal>0"><span class="text-slate-500">Net bill</span><span class="text-slate-300 font-semibold" x-text="fmt(invNetBill)"></span></div>
+              <div class="flex justify-between"><span class="text-slate-500">Previous debt</span><span class="text-red-400 font-semibold" x-text="fmt(invPrevDebt)"></span></div>
+              <div class="flex justify-between border-t border-slate-800 pt-1 mt-1"><span class="text-slate-400 font-semibold">Total payable</span><span class="text-white font-bold" x-text="fmt(invTotalPayable)"></span></div>
+              <div class="flex justify-between"><span class="text-slate-500">Paying now</span><span class="text-emerald-400 font-semibold" x-text="'- '+fmt(invTender)"></span></div>
+              <div class="flex justify-between font-bold" :class="invOverpay>0?'text-emerald-400':'text-red-400'">
+                <span x-text="invOverpay>0?'Credit (overpaid)':'Remaining debt'"></span>
+                <span x-text="fmt(invOverpay>0?invOverpay:invRemainingDebt)"></span>
+              </div>
+            </div>
+            <!-- v32: shop paid MORE than the whole debt -->
+            <template x-if="invF.customerId&&invOverpay>0">
+              <div class="rounded-lg p-2 space-y-1.5" style="background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.3)">
+                <div class="flex justify-between text-xs font-bold" style="color:#fbbf24"><span>💰 Excess above the whole debt</span><span x-text="fmt(invOverpay)"></span></div>
+                <label class="flex items-start gap-2 text-xs text-slate-300" style="cursor:pointer">
+                  <input type="radio" value="debt" x-model="invF.overpayMode" style="margin-top:2px"/>
+                  <span>Keep <b style="color:#34d399" x-text="fmt(invOverpayToCredit)"></b> as the shop's credit balance</span>
+                </label>
+                <label class="flex items-start gap-2 text-xs text-slate-300" style="cursor:pointer">
+                  <input type="radio" value="refund" x-model="invF.overpayMode" style="margin-top:2px"/>
+                  <span>Give <b style="color:#34d399" x-text="fmt(invRefundNow)"></b> back to the shop owner as change</span>
+                </label>
+              </div>
+            </template>
             <!-- Customer credit auto-apply notice -->
             <template x-if="invF.customerId&&(getCustomer(invF.customerId)?.outstanding||0)<0">
               <div class="text-xs rounded-lg px-2 py-1.5" style="background:rgba(16,185,129,.1);color:#34d399;border:1px solid rgba(16,185,129,.25)">
@@ -1488,7 +1598,8 @@ tr:hover td{background:rgba(99,102,241,.04)}
                 <td class="text-right text-xs col-xs-hide" style="color:#34d399" x-text="(inv.discount||0)>0?'- '+fmt(inv.discount):'-'"></td>
                 <td class="text-right font-semibold text-white text-xs">
                   <span x-text="fmt(inv.total)"></span>
-                  <div x-show="(inv.returnTotal||0)>0" class="text-xs font-semibold" style="color:#fbbf24" x-text="'↩ -'+fmt(inv.returnTotal)"></div>
+                  <div x-show="(inv.returnTotal||0)>0" class="text-xs font-semibold" style="color:#fbbf24" x-text="'↩ -'+fmt(inv.returnTotal)+' (was '+fmt(inv.goodsTotal||inv.total)+')'"></div>
+                  <div x-show="(inv.prevDebt||0)>0" class="text-xs font-normal" style="color:#94a3b8" x-text="'prev debt '+fmt(inv.prevDebt)"></div>
                 </td>
                 <td class="text-right text-xs font-semibold col-xs-hide" :class="inv.balance>0?'text-red-400':'text-emerald-400'" x-text="fmt(inv.balance)"></td>
                 <!-- v16: show full breakdown for mixed, single badge for others -->
@@ -2752,6 +2863,21 @@ tr:hover td{background:rgba(99,102,241,.04)}
         <div><label class="block text-xs text-slate-400 mb-1.5">Method</label><select x-model="payF.payType" class="fi"><option value="cash">Cash</option><option value="cheque">Cheque</option><option value="bank">Bank Transfer</option></select></div>
         <div><label class="block text-xs text-slate-400 mb-1.5"><span x-text="payF.mode==='staff'?'Paid By':'Collected By'"></span></label><input x-model="payF.by" class="fi" placeholder="Name"/></div>
       </div>
+      <!-- v31: show the shop's debt and what happens to any excess -->
+      <template x-if="payF.mode!=='staff'&&payF.customerId">
+        <div class="p-2.5 rounded-lg text-xs space-y-1.5" style="background:#0b1220;border:1px solid #1e293b">
+          <div class="flex justify-between"><span class="text-slate-500">Shop outstanding debt</span><span class="font-bold" :class="(getCustomer(payF.customerId)?.outstanding||0)>0?'text-red-400':'text-emerald-400'" x-text="fmt(Math.max(0,getCustomer(payF.customerId)?.outstanding||0))"></span></div>
+          <template x-if="(parseFloat(payF.amount)||0) > Math.max(0,getCustomer(payF.customerId)?.outstanding||0)">
+            <div class="space-y-1 pt-1 border-t border-slate-800">
+              <div class="flex justify-between font-semibold" style="color:#fbbf24"><span>💰 Excess over debt</span><span x-text="fmt((parseFloat(payF.amount)||0)-Math.max(0,getCustomer(payF.customerId)?.outstanding||0))"></span></div>
+              <label class="flex items-start gap-2 text-slate-300" style="cursor:pointer">
+                <input type="checkbox" x-model="payF.refundExcess" style="margin-top:2px"/>
+                <span>Give the excess back to the shop owner as change <span class="text-slate-500">(otherwise it stays as shop credit)</span></span>
+              </label>
+            </div>
+          </template>
+        </div>
+      </template>
       <div><label class="block text-xs text-slate-400 mb-1.5">Notes / Reference</label><input x-model="payF.ref" class="fi" placeholder="Optional"/></div>
     </div>
     <div class="flex gap-3 mt-4">
@@ -3396,14 +3522,19 @@ function app(){
     pf:{name:'',variant:'',sku:'',category:'Coconut Oil',unit:'bottles',packSize:1,costPrice:0,sellingPrice:0,minStock:50,description:'',initialStock:0,defaultDiscount:0,defaultDiscountType:'fixed'},
     cf:{shopName:'',ownerName:'',phone:'',address:'',routeId:'A',creditLimit:50000,outstanding:0,notes:''},
     // v16: payType replaced by payAmounts for multi-payment support
-    invF:{routeId:'A',customerId:'',date:'',payAmounts:{cash:0,cheque:0,credit:0},discount:0,notes:''},
+    // v31: overpayMode = 'debt' (apply excess to old debt / keep as credit) or 'refund' (give change back)
+    invF:{routeId:'A',customerId:'',date:'',payAmounts:{cash:0,cheque:0,credit:0},discount:0,notes:'',overpayMode:'debt'},
+    // v32: returns taken while making the bill (deducted from this bill)
+    invReturns:[],
+    invRet:{productId:'',qty:1,unitMode:'pack',unitsPerPack:1,reason:'damaged',action:'restocked'},
     _invPayLocked:false,  // prevents recursive update in auto-credit logic
     invItems:[], invNewItem:{productId:'',qty:1,price:0,discAmt:0,discType:'fixed'},
     chF:{number:'',customerId:'',invoiceId:'',bank:'',amount:0,chequeDate:'',depositDate:'',status:'pending',bounceReason:'',notes:''},
     // v30: returns can be entered in PACKS or loose UNITS and deducted from a bill
     retF:{routeId:'A',customerId:'',invoiceId:'',date:'',notes:'',items:[],deductFromBill:true},
     retNewItem:{productId:'',qty:1,unitMode:'pack',unitsPerPack:1,reason:'damaged',action:'damaged_stock'},
-    payF:{invoiceId:'',customerId:'',staffId:'',mode:'customer',amount:0,payType:'cash',date:'',by:'',ref:'',notes:''},
+    // v31: refundExcess = true → any amount above the shop's debt is handed back as change
+    payF:{invoiceId:'',customerId:'',staffId:'',mode:'customer',amount:0,payType:'cash',date:'',by:'',ref:'',notes:'',refundExcess:false},
     // v19: searchable dropdown state
     _ddQ:{bc:'',bp:'',pc:'',pp:'',cc:'',rc:'',rp:''},  // query strings (bc=billCust, bp=billProd, pc=payCust, cc=chequeCust, rc=retCust, rp=retProd, pp=payStaff)
     _ddO:{bc:false,bp:false,pc:false,pp:false,cc:false,rc:false,rp:false},  // open flags
@@ -4143,6 +4274,29 @@ function app(){
         this.invNewItem.discType=p.defaultDiscountType||'fixed';
       }
     },
+    // v32: returns inside the billing form
+    onInvRetProduct(){
+      const p=this.products.find(x=>x.id===this.invRet.productId);
+      this.invRet.unitsPerPack=Math.max(1,parseInt(p?.packSize)||1);
+    },
+    addInvReturn(){
+      if(!this.invRet.productId)return alert('Select a product to return');
+      const p=this.products.find(x=>x.id===this.invRet.productId);
+      if(!p)return alert('Product not found');
+      const qty=parseFloat(this.invRet.qty)||0;
+      if(qty<=0)return alert('Enter a valid return quantity');
+      const mode=this.invRet.unitMode||'pack';
+      const perPack=Math.max(1,parseFloat(this.invRet.unitsPerPack)||parseInt(p.packSize)||1);
+      const packPrice=parseFloat(p.sellingPrice)||0;
+      const total=mode==='unit' ? qty*(packPrice/perPack) : qty*packPrice;
+      const stockQty=mode==='unit' ? qty/perPack : qty;
+      this.invReturns.push({
+        productId:p.id, name:p.name+' '+p.variant, qty, unitMode:mode, unitsPerPack:perPack,
+        price:packPrice, total:Math.round(total*100)/100, stockQty:Math.round(stockQty*1000)/1000,
+        reason:this.invRet.reason, action:this.invRet.action
+      });
+      this.invRet={productId:'',qty:1,unitMode:'pack',unitsPerPack:1,reason:'damaged',action:'restocked'};
+    },
     addInvItem(){
       if(!this.invNewItem.productId)return alert('Select a product');
       const p=this.products.find(x=>x.id===this.invNewItem.productId);
@@ -4196,8 +4350,41 @@ function app(){
 
     // Remaining unallocated amount (for UI feedback)
     get invUnallocated(){
-      return Math.max(0, this.invTotal - this.invTotalPaid);
+      return Math.max(0, this.invNetBill - this.invTotalPaid);
     },
+
+    // ── v31: previous debt, total payable and excess-payment helpers ──
+    get invPrevDebt(){
+      const c=this.getCustomer(this.invF.customerId);
+      return Math.max(0, Math.round(parseFloat(c?.outstanding)||0));
+    },
+    get invPrevCredit(){
+      const c=this.getCustomer(this.invF.customerId);
+      return Math.max(0, Math.round(-(parseFloat(c?.outstanding)||0)));
+    },
+    // ── v32: goods → returns → net bill → previous debt → total payable ──
+    // Gross value of the goods on this bill (after discounts)
+    get invGoodsTotal(){ return this.invTotal; },
+    // Value of the returns added inside the billing form
+    get invReturnTotal(){
+      return Math.round((this.invReturns||[]).reduce((s,r)=>s+(parseFloat(r.total)||0),0)*100)/100;
+    },
+    // Bill after deducting this bill's returns (never below zero)
+    get invNetBill(){
+      return Math.max(0, Math.round((this.invGoodsTotal - this.invReturnTotal)*100)/100);
+    },
+    get invTotalPayable(){ return Math.round((this.invPrevDebt + this.invNetBill)*100)/100; },
+    // money actually handed over (cash + cheque), not the "credit" portion
+    get invTender(){
+      const a=this.invF.payAmounts||{};
+      return Math.max(0,parseFloat(a.cash)||0)+Math.max(0,parseFloat(a.cheque)||0);
+    },
+    // What is still owed on the WHOLE debt after this payment
+    get invRemainingDebt(){ return Math.max(0, Math.round((this.invTotalPayable - this.invTender)*100)/100); },
+    // Money received above the whole debt (only then is there anything to give back)
+    get invOverpay(){ return Math.max(0, Math.round((this.invTender - this.invTotalPayable)*100)/100); },
+    get invOverpayToCredit(){ return this.invF.overpayMode==='refund' ? 0 : this.invOverpay; },
+    get invRefundNow(){ return this.invF.overpayMode==='refund' ? this.invOverpay : 0; },
 
     // ── v16 END HELPERS ──────────────────────────────────────────────
 
@@ -4206,75 +4393,115 @@ function app(){
       if(!this.invF.date)return alert('Select a date');
       if(!this.invItems.length)return alert('Add at least one product');
 
-      const total=this.invTotal;
+      // ── v32: goods → returns → net bill ─────────────────────────────
+      const goodsTotal=Math.round(this.invGoodsTotal*100)/100;
+      const returnTotal=this.invReturnTotal;
+      const netBill=this.invNetBill;                        // goods − returns
+      const inlineReturns=(this.invReturns||[]).map(r=>({...r}));
+
       const pa=this.invF.payAmounts||{};
-      let cashAmt  = Math.max(0,parseFloat(pa.cash)||0);
-      let chequeAmt= Math.max(0,parseFloat(pa.cheque)||0);
-      let creditAmt= Math.max(0,parseFloat(pa.credit)||0);
+      let cashIn  = Math.max(0,parseFloat(pa.cash)||0);
+      let chequeIn= Math.max(0,parseFloat(pa.cheque)||0);
+      let creditIn= Math.max(0,parseFloat(pa.credit)||0);
 
-      // ── v16: Auto-apply customer credit balance ──
       const cust=this.customers.find(x=>x.id===this.invF.customerId);
-      let appliedCredit=0;
-      if(cust&&(cust.outstanding||0)<0){
-        // Customer has a credit balance (negative outstanding)
-        const avail=Math.abs(cust.outstanding);
-        appliedCredit=Math.min(avail,total-(cashAmt+chequeAmt+creditAmt));
-        if(appliedCredit>0) cashAmt+=appliedCredit; // treat applied credit as paid cash for simplicity
-      }
+      const oldOut=Math.round((parseFloat(cust?.outstanding)||0)*100)/100;
+      const prevDebt=Math.max(0,oldOut);                     // debt before this bill
+      const prevCredit=Math.max(0,-oldOut);                  // credit before this bill
 
-      // Any unpaid amount becomes credit (outstanding)
-      const allocatedTotal=cashAmt+chequeAmt+creditAmt;
-      if(allocatedTotal<total) creditAmt+=(total-allocatedTotal); // auto-fill remaining as credit
-      const paid=cashAmt+chequeAmt;   // truly paid (not credit)
-      const balance=Math.max(0,total-paid-appliedCredit);
+      // credit portion can never exceed what is left of the net bill
+      const cashCheque=Math.round((cashIn+chequeIn)*100)/100;
+      creditIn = cashCheque>=netBill ? 0 : Math.min(creditIn, Math.round((netBill-cashCheque)*100)/100);
+
+      // ── v16: auto-apply an existing credit balance to this bill ──
+      const shortfall=Math.max(0,Math.round((netBill-cashCheque-creditIn)*100)/100);
+      const appliedCredit=Math.round(Math.min(prevCredit,shortfall)*100)/100;
+
+      // amount of this bill that is settled (money + consumed credit)
+      let billPaid=Math.round((cashIn+chequeIn+appliedCredit)*100)/100;
+      if(billPaid>netBill)billPaid=netBill;
+      const balance=Math.max(0,Math.round((netBill-billPaid)*100)/100);
+      // any unpaid part is shown as the credit portion of this bill
+      const creditShown=Math.max(creditIn, Math.round((netBill-billPaid-appliedCredit)*100)/100);
+
+      // ── v32: payment is applied to the WHOLE debt ────────────────────
+      const tender=Math.round((cashIn+chequeIn)*100)/100;     // real money received
+      const totalPayable=Math.round((prevDebt+netBill)*100)/100;
+      // anything received above the whole debt is either kept as credit or given back
+      const surplus=Math.max(0,Math.round((tender-totalPayable)*100)/100);
+      let refunded=0, creditKept=0;
+      if(surplus>0){
+        if(this.invF.overpayMode==='refund') refunded=Math.min(surplus,cashIn);
+        refunded=Math.round(refunded*100)/100;
+        creditKept=Math.round((surplus-refunded)*100)/100;
+      }
+      // remaining debt after this payment (whole debt, signed)
+      const newOutstanding=Math.round((oldOut+netBill-(tender-refunded))*100)/100;
 
       // Derive a payType label for backward compatibility
       const types=[];
-      if(cashAmt>0) types.push('cash');
-      if(chequeAmt>0) types.push('cheque');
-      if(creditAmt>0) types.push('credit');
+      if(cashIn>0) types.push('cash');
+      if(chequeIn>0) types.push('cheque');
+      if(creditShown>0||balance>0) types.push('credit');
       const payType=types.length===1?types[0]:(types.length>1?'mixed':'credit');
 
       const inv={
         id:this.gid(), number:this.nextInvNumber, routeId:this.invF.routeId,
         customerId:this.invF.customerId, date:this.invF.date,
-        items:this.invItems.map(it=>({...it,finalPrice:this.getItemFinalPrice(it),total:it.qty*this.getItemFinalPrice(it)})), subtotal:this.invSubtotal, discount:this.invTotalDiscounts, itemDiscounts:this.invItemDiscTotal,
-        total, paid, balance,
-        payType,  // backward compat
-        payBreakdown:{cash:Math.round(cashAmt-appliedCredit), cheque:Math.round(chequeAmt), credit:Math.round(creditAmt)}, // true breakdown
+        items:this.invItems.map(it=>({...it,finalPrice:this.getItemFinalPrice(it),total:it.qty*this.getItemFinalPrice(it)})),
+        subtotal:this.invSubtotal, discount:this.invTotalDiscounts, itemDiscounts:this.invItemDiscTotal,
+        // v32: goods, returns and the resulting bill are all stored
+        goodsTotal, returnTotal, returnCount:inlineReturns.length, inlineReturns,
+        total:netBill, paid:billPaid, balance,
+        payType,
+        payBreakdown:{cash:Math.round(cashIn), cheque:Math.round(chequeIn), credit:Math.round(creditShown)}, // true breakdown
         creditApplied:Math.round(appliedCredit),
+        // whole-debt snapshot
+        prevDebt, totalPayable, remainingDebt:Math.max(0,newOutstanding),
+        excess:surplus, excessToCredit:creditKept, refunded, overpayMode:this.invF.overpayMode||'debt',
         status:balance<=0?'paid':'unpaid',
         notes:this.invF.notes, createdAt:new Date().toISOString()
       };
       this.invoices.push(inv);
       await this.sbUpsert('invoices',inv);
 
-      // Deduct stock
+      // Deduct stock for goods sold
       for(const item of inv.items) await this.adjustStock(item.productId,-item.qty);
 
-      // ── Update customer balance (allows negative = credit) ──
+      // ── v32: record the returns on this bill (and restock what came back) ──
+      if(inlineReturns.length){
+        const ret={
+          id:this.gid(), number:'RET-'+String(this.returns.length+1).padStart(4,'0'),
+          routeId:this.invF.routeId, customerId:this.invF.customerId, invoiceId:inv.id,
+          date:this.invF.date, items:inlineReturns, total:returnTotal,
+          notes:'Returns on bill '+inv.number, deducted:returnTotal, deductedFrom:inv.number
+        };
+        for(const item of inlineReturns){
+          if(item.action==='restocked') await this.adjustStock(item.productId,(item.stockQty!=null?item.stockQty:item.qty));
+        }
+        this.returns.push(ret); await this.sbUpsert('returns',ret);
+      }
+
+      // ── Update customer balance: payment reduced the whole debt ──
       if(cust){
-        // Start from current outstanding, subtract applied credit, add new credit debt
-        cust.outstanding=(cust.outstanding||0)+appliedCredit; // remove the credit we used
-        if(balance>0) cust.outstanding=(cust.outstanding)+balance; // add new debt
+        cust.outstanding=newOutstanding;
         await this.sbUpsert('customers',cust);
       }
 
-      // Auto-record cash payment transaction
-      const realCash=Math.round(cashAmt-appliedCredit);
-      if(realCash>0){
-        const pay={id:this.gid(),invoiceId:inv.id,customerId:inv.customerId,amount:realCash,payType:'cash',date:inv.date,by:this.currentUser?.name||'',ref:'',notes:'Cash payment - '+inv.number};
+      // Auto-record cash payment (change handed back is excluded)
+      const cashKept=Math.round((cashIn-refunded)*100)/100;
+      if(cashKept>0){
+        const pay={id:this.gid(),invoiceId:inv.id,customerId:inv.customerId,amount:cashKept,payType:'cash',date:inv.date,by:this.currentUser?.name||'',ref:'',notes:'Cash payment - '+inv.number};
         this.payments.push(pay); await this.sbUpsert('payments',pay);
       }
       // Auto-record cheque payment transaction
-      if(chequeAmt>0){
-        const pay={id:this.gid(),invoiceId:inv.id,customerId:inv.customerId,amount:chequeAmt,payType:'cheque',date:inv.date,by:this.currentUser?.name||'',ref:'',notes:'Cheque payment - '+inv.number};
+      if(chequeIn>0){
+        const pay={id:this.gid(),invoiceId:inv.id,customerId:inv.customerId,amount:Math.round(chequeIn),payType:'cheque',date:inv.date,by:this.currentUser?.name||'',ref:'',notes:'Cheque payment - '+inv.number};
         this.payments.push(pay); await this.sbUpsert('payments',pay);
-        // Auto-create pending cheque record
-        const ch={id:this.gid(),number:'CH'+String(this.cheques.length+1).padStart(4,'0'),customerId:inv.customerId,invoiceId:inv.id,bank:'',amount:chequeAmt,chequeDate:inv.date,depositDate:'',status:'pending',bounceReason:'',notes:'From invoice '+inv.number};
+        const ch={id:this.gid(),number:'CH'+String(this.cheques.length+1).padStart(4,'0'),customerId:inv.customerId,invoiceId:inv.id,bank:'',amount:Math.round(chequeIn),chequeDate:inv.date,depositDate:'',status:'pending',bounceReason:'',notes:'From invoice '+inv.number};
         this.cheques.push(ch); await this.sbUpsert('cheques',ch);
       }
-      // Log credit applied from previous balance
+      // Log the credit balance that was consumed
       if(appliedCredit>0){
         const pay={id:this.gid(),invoiceId:inv.id,customerId:inv.customerId,amount:appliedCredit,payType:'credit_balance',date:inv.date,by:this.currentUser?.name||'',ref:'',notes:'Credit balance applied - '+inv.number};
         this.payments.push(pay); await this.sbUpsert('payments',pay);
@@ -4282,10 +4509,20 @@ function app(){
 
       const routeId=this.invF.routeId;
       this.invItems=[];
-      this.invF={routeId,customerId:'',date:this.todayISO,payAmounts:{cash:0,cheque:0,credit:0},discount:0,notes:''};
+      this.invReturns=[];
+      this.invRet={productId:'',qty:1,unitMode:'pack',unitsPerPack:1,reason:'damaged',action:'restocked'};
+      this.invF={routeId,customerId:'',date:this.todayISO,payAmounts:{cash:0,cheque:0,credit:0},discount:0,notes:'',overpayMode:'debt'};
       this.invNewItem={productId:'',qty:1,price:0,discAmt:0,discType:'fixed'};
-      let msg='✅ Invoice '+inv.number+' saved! Total: '+this.fmt(total);
-      if(appliedCredit>0) msg+='\n💚 Credit balance '+this.fmt(appliedCredit)+' applied automatically.';
+
+      let msg='✅ Invoice '+inv.number+' saved!';
+      msg+='\nBill (goods): '+this.fmt(goodsTotal);
+      if(returnTotal>0) msg+='\n↩ Returns: -'+this.fmt(returnTotal)+'\nNet bill: '+this.fmt(netBill);
+      if(prevDebt>0) msg+='\n📋 Previous debt: '+this.fmt(prevDebt)+'\n💰 Total payable: '+this.fmt(totalPayable);
+      if(tender>0) msg+='\n💵 Paid now: '+this.fmt(tender);
+      if(appliedCredit>0) msg+='\n💚 Credit applied: '+this.fmt(appliedCredit);
+      if(refunded>0) msg+='\n💵 Change returned: '+this.fmt(refunded);
+      if(creditKept>0) msg+='\n💚 Kept as shop credit: '+this.fmt(creditKept);
+      msg+='\n'+(newOutstanding>0?('🔴 Remaining debt: '+this.fmt(newOutstanding)):(newOutstanding<0?('🟢 Shop credit balance: '+this.fmt(Math.abs(newOutstanding))):'⚪ Settled in full'));
       alert(msg);
     },
     // ── v30: permanently DELETE a bill (stock + balance + linked payments/cheques) ──
@@ -4349,7 +4586,28 @@ function app(){
       if((pa.cheque||0)>0) payLines.push('Cheque: Rs.'+Math.round(pa.cheque).toLocaleString());
       if((pa.credit||0)>0) payLines.push('Credit: Rs.'+Math.round(pa.credit).toLocaleString());
       const payStr=payLines.length?payLines.join(' | '):'To be allocated';
-      const html=`<html><head><style>body{font-family:monospace;font-size:12px;width:340px;margin:0 auto;padding:10px}h2,p{text-align:center;margin:3px 0}table{width:100%;border-collapse:collapse}td{padding:3px 4px;border-bottom:1px dotted #ccc}hr{border:1px dashed #000}.tot{font-weight:bold;font-size:14px}.disc{color:#059669;font-size:11px}</style></head><body><h2>${this.settings.businessName||'UniPOS ERP'}</h2><p>Invoice: <b>${this.nextInvNumber}</b></p><p>${this.invF.date} · Route ${this.invF.routeId}</p><p>Customer: ${c.shopName||'-'}</p><hr/><table><tr><td><b>Product</b></td><td><b>Qty</b></td><td><b>Unit</b></td><td><b>Disc</b></td><td><b>Net</b></td><td><b>Total</b></td></tr>${rows}</table><hr/><p>Gross: Rs.${Math.round(this.invSubtotal).toLocaleString()}</p>${this.invItemDiscTotal>0?'<p class=disc>Product Discounts: -Rs.'+Math.round(this.invItemDiscTotal).toLocaleString()+'</p>':''} ${this.invDiscount>0?'<p class=disc>Invoice Discount: -Rs.'+Math.round(this.invDiscount).toLocaleString()+'</p>':''} ${this.invTotalDiscounts>0?'<p class=disc>Total Savings: Rs.'+Math.round(this.invTotalDiscounts).toLocaleString()+'</p>':''}<p class="tot">TOTAL: Rs.${Math.round(this.invTotal).toLocaleString()}</p><p>Payment: ${payStr}</p><hr/><p>Thank you!</p></body></html>`;
+      // v32: goods → returns → net bill → previous debt → total payable → paid → remaining
+      const prevDebt=Math.max(0,Math.round(parseFloat(c.outstanding)||0));
+      const goodsTotal=Math.round(this.invGoodsTotal);
+      const returnTotal=Math.round(this.invReturnTotal);
+      const netBill=Math.round(this.invNetBill);
+      const moneyPaid=Math.max(0,parseFloat(pa.cash)||0)+Math.max(0,parseFloat(pa.cheque)||0);
+      const payable=Math.round(netBill+prevDebt);
+      const due=payable-moneyPaid;
+      const balLine=due>0
+        ? '<p class="tot">BALANCE DUE: Rs.'+due.toLocaleString()+'</p>'
+        : (due<0 ? '<p>Change to return: Rs.'+Math.abs(due).toLocaleString()+'</p>' : '<p class="tot">BALANCE DUE: Rs.0</p>');
+      const retRows=(this.invReturns||[]).map(r=>'<tr><td>'+r.name+'</td><td align="right">'+r.qty+(r.unitMode==='unit'?' u':' p')+'</td><td align="right">-Rs.'+Math.round(r.total).toLocaleString()+'</td></tr>').join('');
+      const retBlock=returnTotal>0
+        ? '<p style="font-weight:bold;margin-top:6px">RETURNS</p><table><tr><td><b>Item</b></td><td align="right"><b>Qty</b></td><td align="right"><b>Value</b></td></tr>'+retRows+'</table>'
+        : '';
+      const billLine=returnTotal>0
+        ? '<p>Goods: Rs.'+goodsTotal.toLocaleString()+'</p><p>Returns: -Rs.'+returnTotal.toLocaleString()+'</p><p>Net Bill: Rs.'+netBill.toLocaleString()+'</p>'
+        : '<p>Bill Total: Rs.'+netBill.toLocaleString()+'</p>';
+      const debtBlock=(prevDebt>0||returnTotal>0)
+        ? billLine+'<p>Previous Balance: Rs.'+prevDebt.toLocaleString()+'</p><p class="tot">TOTAL PAYABLE: Rs.'+payable.toLocaleString()+'</p>'
+        : '<p class="tot">TOTAL: Rs.'+payable.toLocaleString()+'</p>';
+      const html=`<html><head><style>body{font-family:monospace;font-size:12px;width:340px;margin:0 auto;padding:10px}h2,p{text-align:center;margin:3px 0}table{width:100%;border-collapse:collapse}td{padding:3px 4px;border-bottom:1px dotted #ccc}hr{border:1px dashed #000}.tot{font-weight:bold;font-size:14px}.disc{color:#059669;font-size:11px}</style></head><body><h2>${this.settings.businessName||'UniPOS ERP'}</h2><p>Invoice: <b>${this.nextInvNumber}</b></p><p>${this.invF.date} · Route ${this.invF.routeId}</p><p>Customer: ${c.shopName||'-'}</p><hr/><table><tr><td><b>Product</b></td><td><b>Qty</b></td><td><b>Unit</b></td><td><b>Disc</b></td><td><b>Net</b></td><td><b>Total</b></td></tr>${rows}</table>${retBlock}<hr/><p>Gross: Rs.${Math.round(this.invSubtotal).toLocaleString()}</p>${this.invItemDiscTotal>0?'<p class=disc>Product Discounts: -Rs.'+Math.round(this.invItemDiscTotal).toLocaleString()+'</p>':''} ${this.invDiscount>0?'<p class=disc>Invoice Discount: -Rs.'+Math.round(this.invDiscount).toLocaleString()+'</p>':''} ${this.invTotalDiscounts>0?'<p class=disc>Total Savings: Rs.'+Math.round(this.invTotalDiscounts).toLocaleString()+'</p>':''}${debtBlock}<p>Payment: ${payStr}</p>${balLine}<hr/><p>Thank you!</p></body></html>`;
       const w=window.open('','_blank','width=350,height=520');w.document.write(html);w.document.close();w.print();
     },
     exportInvoicesCSV(){
@@ -5666,7 +5924,7 @@ function app(){
     openPaymentModal(inv=null,customer=null){
       // v19: reset search state when opening modal
       this._ddQ.pc=''; this._ddQ.pp=''; this._ddO.pc=false; this._ddO.pp=false;
-      this.payF={invoiceId:inv?inv.id:'',customerId:inv?inv.customerId:customer?customer.id:'',staffId:'',mode:'customer',amount:inv?inv.balance:0,payType:'cash',date:this.todayISO,by:this.currentUser?.name||'',ref:'',notes:''};
+      this.payF={invoiceId:inv?inv.id:'',customerId:inv?inv.customerId:customer?customer.id:'',staffId:'',mode:'customer',amount:inv?inv.balance:0,payType:'cash',date:this.todayISO,by:this.currentUser?.name||'',ref:'',notes:'',refundExcess:false};
       this.modal='payment';
     },
     async savePayment(){
@@ -5675,18 +5933,28 @@ function app(){
       if(isStaff&&!this.payF.staffId) return alert('Select a staff member');
       if(!isStaff&&!this.payF.customerId) return alert('Select a customer');
       const amount=parseFloat(this.payF.amount);
-      const pay={id:this.gid(),...this.payF,amount};
-      this.payments.push(pay); await this.sbUpsert('payments',pay);
+      const c=isStaff?null:this.customers.find(x=>x.id===this.payF.customerId);
+      const oldDebt=Math.max(0,(c?c.outstanding:0)||0);
+      // v31: optionally hand back anything above the shop's debt as change
+      let refunded=0, recordedAmount=amount;
+      if(!isStaff&&this.payF.refundExcess){
+        const surplus=Math.max(0,Math.round((amount-oldDebt)*100)/100);
+        refunded=surplus;
+        recordedAmount=Math.round((amount-refunded)*100)/100;
+      }
+      if(recordedAmount>0){
+        const pay={id:this.gid(),...this.payF,amount:recordedAmount};
+        delete pay.refundExcess;
+        this.payments.push(pay); await this.sbUpsert('payments',pay);
+      }
       if(!isStaff){
-        const c=this.customers.find(x=>x.id===this.payF.customerId);
         // ── Debt-aware payment handling ──────────────────────────────────
         // 1) The collected amount is first used to pay down the customer's
         //    existing debts (outstanding invoices, oldest first).
         // 2) Each invoice that is fully covered gets marked as paid.
         // 3) Any surplus beyond the debt becomes the customer's remaining
-        //    credit balance (negative outstanding).
-        const oldDebt=Math.max(0,(c?c.outstanding:0)||0);
-        let allocBudget=Math.min(amount,oldDebt);
+        //    credit balance (negative outstanding) unless it was refunded.
+        let allocBudget=Math.min(recordedAmount,oldDebt);
         if(this.payF.invoiceId){
           const inv=this.invoices.find(i=>i.id===this.payF.invoiceId);
           if(inv&&allocBudget>0){
@@ -5704,13 +5972,16 @@ function app(){
             if(apply>0){inv.paid=(inv.paid||0)+apply;inv.balance=Math.max(0,(inv.total||0)-inv.paid);inv.status=inv.balance<=0?'paid':'partial';await this.sbUpsert('invoices',inv);allocBudget-=apply;}
           }
         }
-        // Reduce the customer's debt by the full amount collected; any
-        // surplus above the debt stays as a credit balance (negative).
+        // Reduce the customer's debt by the amount kept; any surplus above
+        // the debt stays as a credit balance (negative) unless refunded.
         if(c){
-          c.outstanding=(c.outstanding||0)-amount;
+          c.outstanding=Math.round(((c.outstanding||0)-recordedAmount)*100)/100;
           await this.sbUpsert('customers',c);
         }
-        let msg='✅ Payment of '+this.fmt(amount)+' recorded!';
+        let msg=recordedAmount>0
+          ? '✅ Payment of '+this.fmt(recordedAmount)+' recorded!'
+          : 'ℹ️ No payment recorded — the shop has no debt.';
+        if(refunded>0) msg+='\n💵 Change returned to shop owner: '+this.fmt(refunded);
         if(c&&c.outstanding<0) msg+='\n💚 Customer now has a Credit Balance of '+this.fmt(Math.abs(c.outstanding))+'.';
         alert(msg);
       } else {
