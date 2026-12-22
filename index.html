@@ -3388,6 +3388,8 @@ function app(){
     loginPassword:'', loginError:'', showPwd:false,
     // ── LOADING ──
     isLoading:true, loadingMsg:'Connecting to Supabase...', loadError:'',
+    // v34: tables whose initial load failed (so an empty read never triggers re-seeding)
+    _loadErrors:{},
     // ── LOGIN ROLES ──
     loginRoles:[
       {id:'owner',     label:'Owner',      icon:'👑', email:'owner@millpro.lk'},
@@ -3693,8 +3695,17 @@ function app(){
           if(catColRow){try{const c=JSON.parse(catColRow.value);if(c&&typeof c==='object')this.categoryColors=c;}catch(e){}}
         }
 
-        // First run → seed
-        if(!this.products.length){this.loadingMsg='Setting up initial data...'; await this.seedData(); this.syncLoginRoles();}
+        // v34 FIX: seed ONLY when every table loaded cleanly, the database is
+        // genuinely empty, and it has never been seeded before. A transient
+        // load failure used to return [] and re-run seedData(), which
+        // resurrected deleted users (u1..u10) days later.
+        const _loadFailed=Object.keys(this._loadErrors||{}).length>0;
+        const _alreadySeeded=String(this.settings.seeded||'')==='true';
+        if(!this.products.length && !_loadFailed && !_alreadySeeded){
+          this.loadingMsg='Setting up initial data...';
+          await this.seedData();
+          this.syncLoginRoles();
+        }
 
         // Restore session
         const sess=sessionStorage.getItem('mp_sess');
@@ -3732,6 +3743,8 @@ function app(){
       const {data,error}=await sb.from(table).select('data');
       if(error){
         console.error('Load error',table,error);
+        // v34: remember that this table failed to load (empty != missing data)
+        this._loadErrors=this._loadErrors||{}; this._loadErrors[table]=true;
         // Detect wrong schema (missing 'data' column) and flag it visibly
         if(error.message&&(error.message.includes('schema cache')||error.message.includes("'data' column")||error.message.includes('does not exist'))){
           console.warn('[UniPOS] ❌ Table "'+table+'" has wrong schema. Go to Settings → Run Supabase Setup SQL to fix.');
@@ -3884,7 +3897,8 @@ function app(){
         {id:'c6',shopName:'Mihira Stores',ownerName:'P. Mihira',phone:'074-789-0123',address:'Homagama',routeId:'C',creditLimit:40000,outstanding:15600,notes:''},
         {id:'c7',shopName:'Sampath Trade',ownerName:'R. Sampath',phone:'073-890-1234',address:'Pannipitiya',routeId:'A',creditLimit:60000,outstanding:42000,notes:'Overdue'},
       ];
-      this.users=[
+      const _hadUsers=(this.users||[]).length>0;
+      const _seedUsers=[
         {id:'u1',name:'Nimal Perera',email:'owner@millpro.lk',role:'Owner',phone:'077-111-2222',isActive:true},
         {id:'u2',name:'Saman Silva',email:'admin@millpro.lk',role:'Super Admin',phone:'077-222-3333',isActive:true},
         {id:'u3',name:'Ajith Fernando',email:'warehouse@millpro.lk',role:'Warehouse',phone:'077-333-4444',isActive:true},
@@ -3896,6 +3910,7 @@ function app(){
         {id:'u9',name:'Route B Driver',email:'routeb@millpro.lk',role:'Route B',phone:'077-888-0002',isActive:true},
         {id:'u10',name:'Route C Driver',email:'routec@millpro.lk',role:'Route C',phone:'077-888-0003',isActive:true},
       ];
+      if(!_hadUsers) this.users=_seedUsers;
       const t=this.todayISO;
       this.invoices=[
         {id:'i1',number:'A002131',routeId:'A',customerId:'c1',date:t,items:[{productId:'p1',name:'Coconut Oil 1L',qty:12,price:380,total:4560}],subtotal:4560,discount:0,total:4560,paid:4560,balance:0,payType:'cash',status:'paid',notes:'',createdAt:t},
@@ -3914,9 +3929,11 @@ function app(){
         upsertAll('products',this.products),
         upsertAll('warehouse_stock',this.warehouseStock),
         upsertAll('customers',this.customers),
-        upsertAll('app_users',this.users),
+        ...(_hadUsers?[]:[upsertAll('app_users',this.users)]),
         upsertAll('invoices',this.invoices),
       ]);
+      // v34: mark the database as seeded so this never runs again
+      try{ await sb.from('app_settings').upsert([{key:'seeded',value:'true'}],{onConflict:'key'}); }catch(e){}
     },
 
     // ══════════════════════════════════════════════════════════════
@@ -4563,13 +4580,25 @@ function app(){
       alert('🗑️ Bill '+inv.number+' deleted. Stock restored'+(pays.length?' · '+pays.length+' payment(s) removed':'')+(chs.length?' · '+chs.length+' cheque(s) removed':'')+'.');
     },
     async voidInvoice(id){
-      if(!confirm('Void this invoice? Stock will be restored.'))return;
+      if(!confirm('Void this invoice? Stock will be restored and the shop balance corrected.'))return;
       const inv=this.invoices.find(i=>i.id===id); if(!inv)return;
+      if(inv.status==='voided')return;
+      // v33 AUDIT FIX: the previous code zeroed the balance BEFORE testing it,
+      // so a voided bill restored stock but left the shop charged for it.
+      // Reverse exactly what this bill added to the shop's balance.
+      const pb=inv.payBreakdown||null;
+      const moneyPaid=pb?((parseFloat(pb.cash)||0)+(parseFloat(pb.cheque)||0)):0;
+      const contribution=pb
+        ? Math.round(((parseFloat(inv.total)||0)-moneyPaid+(parseFloat(inv.refunded)||0))*100)/100
+        : Math.round((parseFloat(inv.balance)||0)*100)/100;
       inv.status='voided'; inv.balance=0;
       await this.sbUpsert('invoices',inv);
-      for(const item of inv.items) await this.adjustStock(item.productId,item.qty);
+      for(const item of (inv.items||[])) await this.adjustStock(item.productId,item.qty);
       const c=this.customers.find(x=>x.id===inv.customerId);
-      if(c&&inv.balance>0){c.outstanding=Math.max(0,(c.outstanding||0)-(inv.total-inv.paid)); await this.sbUpsert('customers',c);}
+      if(c&&contribution!==0){
+        c.outstanding=Math.round(((c.outstanding||0)-contribution)*100)/100;
+        await this.sbUpsert('customers',c);
+      }
     },
     printInvoice(){
       if(!this.invF.customerId||!this.invItems.length)return alert('Complete the invoice form first');
@@ -5658,6 +5687,8 @@ function app(){
       // Sync the users list for the Users management page.
       // No toast - user changes are admin-only and low frequency.
       this._rtMerge(this.users,item,evt);
+      // v34: a user deleted/added on another device must also leave/enter the login list
+      this.syncLoginRoles();
     },
 
     // ════════════════════════════════════════════════════════════════
@@ -6017,6 +6048,9 @@ function app(){
         if(!this.loginRoles.some(l=>l.id===this.selectedRole)){
           this.selectedRole=this.loginRoles[0].id;
         }
+      } else if((this.users||[]).length===0){
+        // v34: no users left - clear the login list instead of showing stale accounts
+        this.loginRoles=[]; this.selectedRole='';
       }
     },
 
